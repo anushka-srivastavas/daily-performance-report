@@ -90,7 +90,7 @@ st.markdown(
         border: 1px solid #e5e7eb; margin-bottom: 10px;
     }}
     .chart-title {{ font-size: 12px; font-weight: 600; color: #222; margin-bottom: 2px; }}
-    .ai-panel {{ background-color: {NAVY}; border-radius: 8px; padding: 16px; color: white; }}
+    .ai-panel {{ background-color: {NAVY}; border-radius: 8px; padding: 16px; color: white; max-height: 720px; overflow-y: auto; position: sticky; top: 16px; }}
     .ai-panel h3 {{ color: white; font-size: 15px; }}
     </style>
     """,
@@ -321,37 +321,45 @@ with main_col:
             chart_card("Attendance Exceptions Summary", fig)
 
 with ai_col:
-    st.markdown('<div class="ai-panel">', unsafe_allow_html=True)
     st.markdown("### AI Summary & Action Plan")
     st.caption(f"Period: {start_date} to {end_date}")
 
-    cache_key = (str(start_date), str(end_date))
+    cache_key = (str(start_date), str(end_date), dimension_choice)
     if st.session_state.get("kpi_cache_key") != cache_key:
         with st.spinner("Collecting KPI data..."):
             st.session_state["kpi_data_cache"] = collect_all_kpis(engine, start_date, end_date)
             st.session_state["kpi_cache_key"] = cache_key
+        with st.spinner("AI is analysing..."):
+            st.session_state["ai_summary_text"] = generate_summary(st.session_state["kpi_data_cache"])
 
     kpi_data = st.session_state["kpi_data_cache"]
 
-    if st.button("Generate AI Summary", use_container_width=True):
-        with st.spinner("AI is analysing..."):
-            st.session_state["ai_summary_text"] = generate_summary(kpi_data)
+    if "chat_history" not in st.session_state:
+        st.session_state["chat_history"] = []
 
-    if "ai_summary_text" in st.session_state:
-        st.markdown(st.session_state["ai_summary_text"])
+    ai_box = st.container(height=650, border=True)
 
-    st.markdown("---")
-    st.markdown("**Chat with Data**")
-    user_q = st.text_input("Ask AI", placeholder='e.g. "Why is utilisation low today?"', label_visibility="collapsed", key="chat_question_input")
+    with ai_box:
+        if st.button("Regenerate AI Summary", use_container_width=True):
+            with st.spinner("AI is analysing..."):
+                st.session_state["ai_summary_text"] = generate_summary(kpi_data)
 
-    if user_q.strip():
-        if st.session_state.get("last_question") != user_q:
+        if "ai_summary_text" in st.session_state:
+            st.markdown(st.session_state["ai_summary_text"])
+
+        st.markdown("---")
+        st.markdown("**Chat with Data**")
+
+        for turn in st.session_state["chat_history"]:
+            st.chat_message("user").markdown(turn["question"])
+            st.chat_message("assistant").markdown(turn["answer"])
+
+        with st.form(key="chat_form", clear_on_submit=True):
+            user_q = st.text_input("Ask AI", placeholder='e.g. "Why is utilisation low today?"', label_visibility="collapsed")
+            submitted = st.form_submit_button("Ask")
+
+        if submitted and user_q.strip():
             with st.spinner("Thinking..."):
-                st.session_state["chat_answer"] = ask_question(user_q, kpi_data)
-            st.session_state["last_question"] = user_q
-        st.markdown(st.session_state["chat_answer"])
-    else:
-        st.session_state["last_question"] = ""
-        st.session_state["chat_answer"] = None
-
-    st.markdown("</div>", unsafe_allow_html=True)
+                answer = ask_question(user_q, kpi_data)
+            st.session_state["chat_history"].append({"question": user_q, "answer": answer})
+            st.rerun()
