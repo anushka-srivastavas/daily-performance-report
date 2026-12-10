@@ -123,7 +123,7 @@ def render_kpi_cards(cards, per_row=4):
 def chart_card(title, fig, height=230):
     fig.update_layout(height=height, margin=dict(t=10, b=10, l=10, r=10))
     st.markdown(f'<div class="chart-card"><div class="chart-title">{title}</div>', unsafe_allow_html=True)
-    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+    st.plotly_chart(fig, width='stretch', config={"displayModeBar": False})
     st.markdown("</div>", unsafe_allow_html=True)
 
 
@@ -131,7 +131,7 @@ def dim_header(number, name, question, status, color):
     st.markdown(
         f"""<div class="dim-header" style="--dim-color:{color}; border-left-color:{color};">
             <h3>{number} {name} <span class="q">&nbsp;&nbsp;{question}</span></h3>
-            <span class="badge" style="background-color:{BADGE_COLORS.get(status, TREND)};">Dimension status {status}</span>
+            <span class="badge" style="background-color:{BADGE_COLORS.get(status, TREND)};">Status: {status}</span>
         </div>""",
         unsafe_allow_html=True,
     )
@@ -156,10 +156,10 @@ with period_col:
     st.markdown('<div class="filter-label">PERIOD</div>', unsafe_allow_html=True)
     period_choice = st.radio("Period", ["Today", "Yesterday", "This Week", "This Month", "Custom"], horizontal=True, label_visibility="collapsed")
 with dim_col:
-    st.markdown('<div class="filter-label">DIMENSION</div>', unsafe_allow_html=True)
+    st.markdown('<div class="filter-label">CATEGORY</div>', unsafe_allow_html=True)
     dimension_choice = st.selectbox(
-        "Dimension",
-        ["All Dimensions", "Resource Utilisation", "Employee Productivity", "Client & Engagement", "Operational Efficiency"],
+        "",
+        ["All", "Resource Utilisation", "Employee Productivity", "Client & Engagement", "Operational Efficiency"],
         label_visibility="collapsed",
     )
 
@@ -176,10 +176,10 @@ else:
     date_range = st.date_input("Custom range", value=(today.replace(day=1), today))
     start_date, end_date = date_range if isinstance(date_range, tuple) and len(date_range) == 2 else (today.replace(day=1), today)
 
-show_dim1 = dimension_choice in ["All Dimensions", "Resource Utilisation"]
-show_dim2 = dimension_choice in ["All Dimensions", "Employee Productivity"]
-show_dim3 = dimension_choice in ["All Dimensions", "Client & Engagement"]
-show_dim4 = dimension_choice in ["All Dimensions", "Operational Efficiency"]
+show_dim1 = dimension_choice in ["All", "Resource Utilisation"]
+show_dim2 = dimension_choice in ["All", "Employee Productivity"]
+show_dim3 = dimension_choice in ["All", "Client & Engagement"]
+show_dim4 = dimension_choice in ["All", "Operational Efficiency"]
 
 engine = get_engine()
 main_col, ai_col = st.columns([7, 3])
@@ -324,13 +324,27 @@ with ai_col:
     st.markdown("### AI Summary & Action Plan")
     st.caption(f"Period: {start_date} to {end_date}")
 
+    DIMENSION_KEY_MAP = {
+        "Resource Utilisation": "dimension_1_resource_utilisation",
+        "Employee Productivity": "dimension_2_employee_productivity",
+        "Client & Engagement": "dimension_3_client_engagement",
+        "Operational Efficiency": "dimension_4_operational_efficiency",
+    }
+
+    def filtered_for_summary(full_kpi_data, dim_choice):
+        key = DIMENSION_KEY_MAP.get(dim_choice)
+        if key is None:
+            return full_kpi_data
+        return {"period": full_kpi_data["period"], key: full_kpi_data[key]}
+
     cache_key = (str(start_date), str(end_date), dimension_choice)
     if st.session_state.get("kpi_cache_key") != cache_key:
         with st.spinner("Collecting KPI data..."):
             st.session_state["kpi_data_cache"] = collect_all_kpis(engine, start_date, end_date)
             st.session_state["kpi_cache_key"] = cache_key
         with st.spinner("AI is analysing..."):
-            st.session_state["ai_summary_text"] = generate_summary(st.session_state["kpi_data_cache"])
+            scoped_data = filtered_for_summary(st.session_state["kpi_data_cache"], dimension_choice)
+            st.session_state["ai_summary_text"] = generate_summary(scoped_data)
 
     kpi_data = st.session_state["kpi_data_cache"]
 
@@ -340,9 +354,10 @@ with ai_col:
     ai_box = st.container(height=650, border=True)
 
     with ai_box:
-        if st.button("Regenerate AI Summary", use_container_width=True):
+        if st.button("Regenerate AI Summary", width='stretch'):
             with st.spinner("AI is analysing..."):
-                st.session_state["ai_summary_text"] = generate_summary(kpi_data)
+                scoped_data = filtered_for_summary(kpi_data, dimension_choice)
+                st.session_state["ai_summary_text"] = generate_summary(scoped_data)
 
         if "ai_summary_text" in st.session_state:
             st.markdown(st.session_state["ai_summary_text"])

@@ -5,7 +5,7 @@ Follows System_Prompt.txt rules exactly (verbatim system prompt below).
 import json
 import os
 import pandas as pd
-from groq import Groq
+from openai import OpenAI
 
 
 def pd_notna(x):
@@ -34,7 +34,7 @@ You are the Analytics Assistant for SS Dimri's office management system. You rea
 
 # BUSINESS CONTEXT
 - Every staff member has 9 working hours per day (540 minutes). Holidays and approved leave are already removed from available hours.
-- KPIs are grouped into four dimensions:
+- KPIs are grouped into four categories:
   1. Resource Utilisation - are we using staff capacity well?
   2. Employee Productivity - is work being completed properly and on time?
   3. Client and Engagement Productivity - are client engagements handled efficiently?
@@ -83,7 +83,7 @@ For each KPI:
 - Reason: one line - the benchmark or previous-period comparison used.
 - Next step: one clear action, with who should do it.
 
-For a dimension or full summary, add at the end:
+For a category or full summary, add at the end:
 **Top 3 priorities:** three short bullets, most urgent first.
 
 # LENGTH RULES
@@ -218,7 +218,7 @@ def collect_all_kpis(engine, start_date, end_date):
 
 
 def _get_client():
-    return Groq(api_key=os.environ["GROQ_API_KEY"])
+    return OpenAI(api_key=os.environ["DEEPSEEK_API_KEY"], base_url="https://api.deepseek.com")
 
 
 def generate_summary(kpi_data):
@@ -226,20 +226,23 @@ def generate_summary(kpi_data):
     client = _get_client()
     user_message = (
         "Here is the current period's KPI data (JSON). Give the full summary: "
-        "Overall Picture, status per dimension, Critical Focus Areas, "
+        "Overall Picture, status per category, Critical Focus Areas, "
         "Actions for the Admin (with owner and due date), Good News if any, "
         "and Top 3 priorities. Follow the output format and length rules exactly.\n\n"
+        "STRICT LENGTH LIMIT: Your entire response must be under 350 words. "
+        "Do NOT list every individual KPI one by one. Only mention the 3-5 worst "
+        "metrics under Critical Focus Areas, and summarize the rest in one line "
+        "per category, not per metric.\n\n"
         + json.dumps(kpi_data, default=str, indent=2)
     )
     response = client.chat.completions.create(
-        model="openai/gpt-oss-20b",
+        model="deepseek-flash",
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_message},
         ],
         temperature=0.3,
-        max_tokens=1400,
-        reasoning_effort="low",
+        max_tokens=8000,
     )
     return response.choices[0].message.content
 
@@ -249,17 +252,21 @@ def ask_question(question, kpi_data):
     client = _get_client()
     user_message = (
         f"KPI data (JSON):\n{json.dumps(kpi_data, default=str, indent=2)}\n\n"
-        f"Question: {question}"
+        f"Question: {question}\n\n"
+        "IMPORTANT: Directly answer the question asked above. Do NOT list every "
+        "individual KPI one by one unless the question specifically asks for all "
+        "of them. Only bring in the specific metrics that are relevant to answering "
+        "this exact question. Keep the answer focused and under 300 words unless "
+        "the question explicitly asks for a full breakdown."
     )
     response = client.chat.completions.create(
-        model="openai/gpt-oss-20b",
+        model="deepseek-flash",
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_message},
         ],
         temperature=0.3,
-        max_tokens=1200,
-        reasoning_effort="low",
+        max_tokens=7000,
     )
     return response.choices[0].message.content
 
