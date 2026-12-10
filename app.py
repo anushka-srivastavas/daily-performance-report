@@ -45,10 +45,10 @@ except Exception:
 st.set_page_config(page_title="Daily Performance Report", layout="wide")
 
 NAVY = "#0a1f44"
-GOOD = "#1e8e5a"
-WATCH = "#b8860b"
-BAD = "#c0392b"
-TREND = "#6b6b6b"
+GOOD = "#BFE6CB"
+WATCH = "#FCE2A8"
+BAD = "#F4B8B8"
+TREND = "#D7D9DD"
 BADGE_COLORS = {"GOOD": GOOD, "WATCH": WATCH, "BAD": BAD, "TREND": TREND}
 DIM_COLORS = {1: "#1e88a8", 2: "#2e7d4f", 3: "#c9741f", 4: "#6c4fa1"}
 
@@ -84,7 +84,7 @@ st.markdown(
     .kpi-name span:first-child {{ flex: 1; }}
     .kpi-value {{ font-size: 22px; font-weight: 800; color: #0a1f44; line-height: 1.2; }}
     .kpi-sub {{ font-size: 11px; color: #888; line-height: 1.3; }}
-    .badge {{ font-size: 9.5px; font-weight: 700; padding: 2px 8px; border-radius: 10px; color: white; letter-spacing: 0.3px; }}
+    .badge {{ font-size: 9.5px; font-weight: 700; padding: 2px 8px; border-radius: 10px; color: #2b2b2b; letter-spacing: 0.3px; }}
     .chart-card {{
         background: white; border-radius: 6px; padding: 8px 10px 2px 10px;
         border: 1px solid #e5e7eb; margin-bottom: 10px;
@@ -151,6 +151,19 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+if "view" not in st.session_state:
+    st.session_state["view"] = "dashboard"
+
+nav_col1, nav_col2, nav_spacer = st.columns([1.3, 1.3, 5.4])
+with nav_col1:
+    if st.button("Dashboard", width='stretch', type=("primary" if st.session_state["view"] == "dashboard" else "secondary")):
+        st.session_state["view"] = "dashboard"
+        st.rerun()
+with nav_col2:
+    if st.button("AI Report", width='stretch', type=("primary" if st.session_state["view"] == "report" else "secondary")):
+        st.session_state["view"] = "report"
+        st.rerun()
+
 period_col, dim_col = st.columns([5, 2])
 with period_col:
     st.markdown('<div class="filter-label">PERIOD</div>', unsafe_allow_html=True)
@@ -182,9 +195,7 @@ show_dim3 = dimension_choice in ["All", "Client & Engagement"]
 show_dim4 = dimension_choice in ["All", "Operational Efficiency"]
 
 engine = get_engine()
-main_col, ai_col = st.columns([7, 3])
-
-with main_col:
+def render_dashboard():
     # ================= Dimension 1 (4 KPIs) =================
     if show_dim1:
         df_util = get_employee_utilisation(engine, start_date, end_date)
@@ -320,9 +331,13 @@ with main_col:
             fig = px.bar(x=["Late", "Absent"], y=[attendance_exc["late_arrivals_count"], attendance_exc["absent_days_count"]], color_discrete_sequence=[DIM_COLORS[4]])
             chart_card("Attendance Exceptions Summary", fig)
 
-with ai_col:
-    st.markdown("### AI Summary & Action Plan")
-    st.caption(f"Period: {start_date} to {end_date}")
+
+def render_ai_report():
+    import re as _re
+
+    st.markdown("## AI Summary & Action Plan")
+    st.caption(f"Period: {start_date} to {end_date}  |  Category: {dimension_choice}")
+    st.info("Scroll down to ask the AI questions about this data in real time.")
 
     DIMENSION_KEY_MAP = {
         "Resource Utilisation": "dimension_1_resource_utilisation",
@@ -345,20 +360,66 @@ with ai_col:
         with st.spinner("AI is analysing..."):
             scoped_data = filtered_for_summary(st.session_state["kpi_data_cache"], dimension_choice)
             st.session_state["ai_summary_text"] = generate_summary(scoped_data)
+            st.session_state["ai_summary_generated_at"] = datetime.datetime.now().strftime("%I:%M %p, %d %b %Y")
 
     kpi_data = st.session_state["kpi_data_cache"]
 
     if "chat_history" not in st.session_state:
         st.session_state["chat_history"] = []
 
-    ai_box = st.container(height=650, border=True)
-
-    with ai_box:
+    top_row = st.columns([1, 1, 2])
+    with top_row[0]:
         if st.button("Regenerate AI Summary", width='stretch'):
             with st.spinner("AI is analysing..."):
                 scoped_data = filtered_for_summary(kpi_data, dimension_choice)
                 st.session_state["ai_summary_text"] = generate_summary(scoped_data)
+                st.session_state["ai_summary_generated_at"] = datetime.datetime.now().strftime("%I:%M %p, %d %b %Y")
+    with top_row[1]:
+        if "ai_summary_text" in st.session_state:
+            st.download_button(
+                "Download Report",
+                data=st.session_state["ai_summary_text"],
+                file_name=f"AI_Report_{start_date}_to_{end_date}.txt",
+                mime="text/plain",
+                width='stretch',
+            )
+    with top_row[2]:
+        if "ai_summary_generated_at" in st.session_state:
+            st.caption(f"Last generated: {st.session_state['ai_summary_generated_at']}")
 
+    if "ai_summary_text" in st.session_state:
+        summary_text = st.session_state["ai_summary_text"]
+        good_count = len(_re.findall(r"\bGOOD\b", summary_text))
+        watch_count = len(_re.findall(r"\bWATCH\b", summary_text))
+        bad_count = len(_re.findall(r"\bBAD\b", summary_text))
+
+        glance1, glance2, glance3 = st.columns(3)
+        with glance1:
+            st.markdown(
+                f'<div style="background-color:#BFE6CB; border-radius:10px; padding:14px; text-align:center;">'
+                f'<div style="font-size:28px; font-weight:800; color:#1a1a1a;">{good_count}</div>'
+                f'<div style="color:#1a1a1a; font-size:13px;">GOOD</div></div>',
+                unsafe_allow_html=True,
+            )
+        with glance2:
+            st.markdown(
+                f'<div style="background-color:#FCE2A8; border-radius:10px; padding:14px; text-align:center;">'
+                f'<div style="font-size:28px; font-weight:800; color:#1a1a1a;">{watch_count}</div>'
+                f'<div style="color:#1a1a1a; font-size:13px;">WATCH</div></div>',
+                unsafe_allow_html=True,
+            )
+        with glance3:
+            st.markdown(
+                f'<div style="background-color:#F4B8B8; border-radius:10px; padding:14px; text-align:center;">'
+                f'<div style="font-size:28px; font-weight:800; color:#1a1a1a;">{bad_count}</div>'
+                f'<div style="color:#1a1a1a; font-size:13px;">BAD</div></div>',
+                unsafe_allow_html=True,
+            )
+
+        st.markdown("")
+
+    report_box = st.container(border=True)
+    with report_box:
         if "ai_summary_text" in st.session_state:
             st.markdown(st.session_state["ai_summary_text"])
 
@@ -378,3 +439,9 @@ with ai_col:
                 answer = ask_question(user_q, kpi_data)
             st.session_state["chat_history"].append({"question": user_q, "answer": answer})
             st.rerun()
+
+
+if st.session_state["view"] == "dashboard":
+    render_dashboard()
+else:
+    render_ai_report()
