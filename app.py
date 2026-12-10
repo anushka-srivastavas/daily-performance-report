@@ -342,10 +342,16 @@ with ai_col:
 
     st.markdown("---")
     st.markdown("**Chat with Data**")
-    user_q = st.text_input("Ask AI", placeholder='e.g. "Why is utilisation low today?"', label_visibility="collapsed")
-    if user_q:
-        with st.spinner("Thinking..."):
-            answer = ask_question(user_q, kpi_data)
-        st.markdown(answer)
+    user_q = st.text_input("Ask AI", placeholder='e.g. "Why is utilisation low today?"', label_visibility="collapsed", key="chat_question_input")
+
+    if user_q.strip():
+        if st.session_state.get("last_question") != user_q:
+            with st.spinner("Thinking..."):
+                st.session_state["chat_answer"] = ask_question(user_q, kpi_data)
+            st.session_state["last_question"] = user_q
+        st.markdown(st.session_state["chat_answer"])
+    else:
+        st.session_state["last_question"] = ""
+        st.session_state["chat_answer"] = None
 
     st.markdown("</div>", unsafe_allow_html=True)
