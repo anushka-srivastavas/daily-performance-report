@@ -258,7 +258,7 @@ def ask_question(question, kpi_data):
             {"role": "user", "content": user_message},
         ],
         temperature=0.3,
-        max_tokens=900,
+        max_tokens=1200,
         reasoning_effort="low",
     )
     return response.choices[0].message.content
