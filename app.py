@@ -1,0 +1,340 @@
+"""SS Dimri Office ERP -- Daily Performance Report & AI Analytics Assistant
+Streamlit dashboard. Run with: streamlit run app.py
+"""
+import datetime
+import os
+
+import pandas as pd
+import plotly.graph_objects as go
+import plotly.express as px
+import streamlit as st
+from dotenv import load_dotenv
+from sqlalchemy import create_engine
+
+from src.kpis_resource_utilisation import (
+    get_employee_utilisation, kpi_overall_utilisation_rate,
+    kpi_workload_gap, kpi_underutilised_overloaded,
+)
+from src.kpis_employee_productivity import (
+    get_tasks, kpi_task_completion_rate, kpi_on_time_completion_rate,
+    kpi_average_time_per_task, kpi_overdue_tasks, kpi_team_average_on_time_rate,
+)
+from src.kpis_client_engagement import (
+    get_client_hours, get_service_time_share,
+    get_engagement_completion_time, get_pending_work,
+)
+from src.kpis_operational_efficiency import (
+    kpi_pending_approvals, kpi_unallocated_tasks, kpi_delayed_engagements,
+    kpi_missing_timesheets, kpi_bottleneck_stage, kpi_attendance_exceptions,
+    kpi_attendance_penalties,
+)
+from src.ai_analyst import collect_all_kpis, generate_summary, ask_question
+
+load_dotenv(os.path.join(os.getcwd(), ".env"))
+st.set_page_config(page_title="Daily Performance Report", layout="wide")
+
+NAVY = "#0a1f44"
+GOOD = "#1e8e5a"
+WATCH = "#b8860b"
+BAD = "#c0392b"
+TREND = "#6b6b6b"
+BADGE_COLORS = {"GOOD": GOOD, "WATCH": WATCH, "BAD": BAD, "TREND": TREND}
+DIM_COLORS = {1: "#1e88a8", 2: "#2e7d4f", 3: "#c9741f", 4: "#6c4fa1"}
+
+st.markdown(
+    f"""
+    <style>
+    .block-container {{ padding-top: 1rem; max-width: 100%; }}
+    .header-bar {{
+        background-color: {NAVY}; padding: 30px 26px; border-radius: 8px;
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        text-align: center; margin-bottom: 18px;
+    }}
+    .header-bar h1 {{ color: white; margin:0; font-size: 34px; font-weight: 800; line-height: 1.1; }}
+    .header-bar .date-line {{ color:#c3cbe0; font-size: 13px; margin-top: 2px; }}
+    .filter-label {{ font-size: 12px; color: #888; font-weight: 600; margin-bottom: 2px; margin-top: 10px; }}
+    .dim-header {{
+        border-left: 6px solid var(--dim-color); background: #f7f8fb;
+        padding: 8px 14px; border-radius: 4px; margin: 20px 0 10px 0;
+        display: flex; justify-content: space-between; align-items: center;
+    }}
+    .dim-header h3 {{ margin: 0; font-size: 15px; color: #111; }}
+    .dim-header span.q {{ font-size: 11px; color: #666; }}
+    .kpi-card {{
+        background: white; border-radius: 10px; padding: 14px 16px;
+        border: 1px solid #e5e7eb; border-left: 5px solid var(--card-color, #0a1f44);
+        box-shadow: 0 2px 6px rgba(0,0,0,0.06);
+        margin-bottom: 14px; height: 145px; overflow: hidden;
+        display: flex; flex-direction: column; justify-content: space-between;
+        transition: box-shadow 0.15s ease;
+    }}
+    .kpi-card:hover {{ box-shadow: 0 4px 10px rgba(0,0,0,0.10); }}
+    .kpi-name {{ font-size: 12px; color: #555; font-weight: 600; display:flex; justify-content:space-between; align-items:flex-start; gap: 6px; line-height: 1.3; }}
+    .kpi-name span:first-child {{ flex: 1; }}
+    .kpi-value {{ font-size: 22px; font-weight: 800; color: #0a1f44; line-height: 1.2; }}
+    .kpi-sub {{ font-size: 11px; color: #888; line-height: 1.3; }}
+    .badge {{ font-size: 9.5px; font-weight: 700; padding: 2px 8px; border-radius: 10px; color: white; letter-spacing: 0.3px; }}
+    .chart-card {{
+        background: white; border-radius: 6px; padding: 8px 10px 2px 10px;
+        border: 1px solid #e5e7eb; margin-bottom: 10px;
+    }}
+    .chart-title {{ font-size: 12px; font-weight: 600; color: #222; margin-bottom: 2px; }}
+    .ai-panel {{ background-color: {NAVY}; border-radius: 8px; padding: 16px; color: white; }}
+    .ai-panel h3 {{ color: white; font-size: 15px; }}
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+def kpi_card(name, value, badge, sub_text="", accent_color="#0a1f44"):
+    color = BADGE_COLORS.get(badge, TREND)
+    st.markdown(
+        f"""<div class="kpi-card" style="--card-color:{accent_color};">
+            <div class="kpi-name"><span>{name}</span><span class="badge" style="background-color:{color};">{badge}</span></div>
+            <div class="kpi-value">{value}</div>
+            <div class="kpi-sub">{sub_text}</div>
+        </div>""",
+        unsafe_allow_html=True,
+    )
+
+
+def render_kpi_cards(cards, per_row=4):
+    """cards is a list of dicts with keys: name, value, badge, sub_text (optional)."""
+    for i in range(0, len(cards), per_row):
+        row = cards[i:i + per_row]
+        cols = st.columns(per_row)
+        for col, card in zip(cols, row):
+            with col:
+                kpi_card(card["name"], card["value"], card["badge"], card.get("sub_text", ""), card["color"])
+
+
+def chart_card(title, fig, height=230):
+    fig.update_layout(height=height, margin=dict(t=10, b=10, l=10, r=10))
+    st.markdown(f'<div class="chart-card"><div class="chart-title">{title}</div>', unsafe_allow_html=True)
+    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+    st.markdown("</div>", unsafe_allow_html=True)
+
+
+def dim_header(number, name, question, status, color):
+    st.markdown(
+        f"""<div class="dim-header" style="--dim-color:{color}; border-left-color:{color};">
+            <h3>{number} {name} <span class="q">&nbsp;&nbsp;{question}</span></h3>
+            <span class="badge" style="background-color:{BADGE_COLORS.get(status, TREND)};">Dimension status {status}</span>
+        </div>""",
+        unsafe_allow_html=True,
+    )
+
+
+@st.cache_resource
+def get_engine():
+    return create_engine(os.environ["DATABASE_URL"])
+
+
+today = datetime.date.today()
+st.markdown(
+    f"""<div class="header-bar">
+        <h1>Daily Performance Report</h1>
+        <div class="date-line">{today.strftime('%A, %d %B %Y')}</div>
+    </div>""",
+    unsafe_allow_html=True,
+)
+
+period_col, dim_col = st.columns([5, 2])
+with period_col:
+    st.markdown('<div class="filter-label">PERIOD</div>', unsafe_allow_html=True)
+    period_choice = st.radio("Period", ["Today", "Yesterday", "This Week", "This Month", "Custom"], horizontal=True, label_visibility="collapsed")
+with dim_col:
+    st.markdown('<div class="filter-label">DIMENSION</div>', unsafe_allow_html=True)
+    dimension_choice = st.selectbox(
+        "Dimension",
+        ["All Dimensions", "Resource Utilisation", "Employee Productivity", "Client & Engagement", "Operational Efficiency"],
+        label_visibility="collapsed",
+    )
+
+if period_choice == "Today":
+    start_date, end_date = today, today
+elif period_choice == "Yesterday":
+    y = today - datetime.timedelta(days=1)
+    start_date, end_date = y, y
+elif period_choice == "This Week":
+    start_date, end_date = today - datetime.timedelta(days=today.weekday()), today
+elif period_choice == "This Month":
+    start_date, end_date = today.replace(day=1), today
+else:
+    date_range = st.date_input("Custom range", value=(today.replace(day=1), today))
+    start_date, end_date = date_range if isinstance(date_range, tuple) and len(date_range) == 2 else (today.replace(day=1), today)
+
+show_dim1 = dimension_choice in ["All Dimensions", "Resource Utilisation"]
+show_dim2 = dimension_choice in ["All Dimensions", "Employee Productivity"]
+show_dim3 = dimension_choice in ["All Dimensions", "Client & Engagement"]
+show_dim4 = dimension_choice in ["All Dimensions", "Operational Efficiency"]
+
+engine = get_engine()
+main_col, ai_col = st.columns([7, 3])
+
+with main_col:
+    # ================= Dimension 1 (4 KPIs) =================
+    if show_dim1:
+        df_util = get_employee_utilisation(engine, start_date, end_date)
+        overall_rate = kpi_overall_utilisation_rate(df_util)
+        workload_gap = kpi_workload_gap(df_util)
+        under_over = kpi_underutilised_overloaded(df_util)
+        staff_n = max(len(df_util), 1)
+        under_pct = under_over["underutilised_count"] / staff_n * 100
+        over_pct = under_over["overloaded_count"] / staff_n * 100
+        dim1_status = "BAD" if under_pct > 25 or overall_rate < 60 else ("WATCH" if under_pct > 10 or overall_rate < 75 else "GOOD")
+
+        dim_header("1", "Resource Utilisation", "Are we using available employee capacity effectively?", dim1_status, DIM_COLORS[1])
+        render_kpi_cards([
+            {"name": "Overall Utilisation Rate", "value": f"{overall_rate}%", "badge": "WATCH" if not (75 <= overall_rate <= 95) else "GOOD", "sub_text": "of 9 hrs available", "color": DIM_COLORS[1]},
+            {"name": "Workload Gap", "value": f"{workload_gap} hrs", "badge": "WATCH", "sub_text": "busiest vs least", "color": DIM_COLORS[1]},
+            {"name": "Underutilised Resources", "value": f"{under_over['underutilised_count']} of {staff_n}", "badge": "BAD" if under_pct > 25 else "WATCH", "sub_text": f"{under_pct:.0f}% of staff", "color": DIM_COLORS[1]},
+            {"name": "Overloaded Resources", "value": f"{under_over['overloaded_count']} of {staff_n}", "badge": "WATCH" if under_over['overloaded_count'] else "GOOD", "sub_text": f"{over_pct:.0f}% of staff", "color": DIM_COLORS[1]},
+        ])
+
+        c1, c2 = st.columns(2)
+        with c1:
+            df_plot = df_util.copy()
+            df_plot["employee"] = df_plot["first_name"] + " " + df_plot["last_name"]
+            fig = go.Figure()
+            fig.add_trace(go.Bar(name="Available", x=df_plot["employee"], y=df_plot["available_hours"], marker_color="#c9d4e8"))
+            fig.add_trace(go.Bar(name="Recorded", x=df_plot["employee"], y=df_plot["recorded_hours"], marker_color=DIM_COLORS[1]))
+            fig.update_layout(barmode="group", xaxis_tickangle=-45)
+            chart_card("Available vs Recorded Hours", fig)
+        with c2:
+            fig = px.bar(df_plot, x="employee", y="utilisation_pct", color_discrete_sequence=[DIM_COLORS[1]])
+            fig.add_hline(y=60, line_dash="dash", line_color=WATCH)
+            fig.add_hline(y=100, line_dash="dash", line_color=BAD)
+            fig.update_layout(xaxis_tickangle=-45)
+            chart_card("Utilisation Rate vs Capacity Limits (%)", fig)
+
+    # ================= Dimension 2 (6 KPIs) =================
+    if show_dim2:
+        tasks, timesheets, employees = get_tasks(engine, start_date, end_date)
+        overall_completion, per_emp_completion = kpi_task_completion_rate(tasks)
+        on_time_pct, _ = kpi_on_time_completion_rate(tasks)
+        avg_hours, by_priority = kpi_average_time_per_task(tasks, timesheets)
+        overdue_count, overdue_rate, ageing = kpi_overdue_tasks(tasks, end_date)
+        team_avg_on_time = kpi_team_average_on_time_rate(tasks)
+        dim2_status = "BAD" if on_time_pct < 70 or overdue_rate > 15 else ("WATCH" if on_time_pct < 85 or overdue_rate > 5 else "GOOD")
+
+        dim_header("2", "Employee Productivity", "Are employees completing their work effectively?", dim2_status, DIM_COLORS[2])
+        render_kpi_cards([
+            {"name": "Task Completion Rate", "value": f"{overall_completion}%", "badge": "WATCH" if overall_completion < 85 else "GOOD", "sub_text": "completed / assigned", "color": DIM_COLORS[2]},
+            {"name": "On-time Completion Rate", "value": f"{on_time_pct}%", "badge": "BAD" if on_time_pct < 70 else ("WATCH" if on_time_pct < 85 else "GOOD"), "sub_text": "of finished tasks", "color": DIM_COLORS[2]},
+            {"name": "Average Time per Task", "value": f"{avg_hours} hrs", "badge": "GOOD", "color": DIM_COLORS[2]},
+            {"name": "Overdue Tasks", "value": overdue_count, "badge": "BAD" if overdue_rate > 15 else "WATCH", "sub_text": f"{overdue_rate}% of open tasks", "color": DIM_COLORS[2]},
+            {"name": "Overdue Rate", "value": f"{overdue_rate}%", "badge": "BAD" if overdue_rate > 15 else ("WATCH" if overdue_rate > 5 else "GOOD"), "sub_text": "of open tasks", "color": DIM_COLORS[2]},
+            {"name": "Team Avg On-time Rate", "value": f"{team_avg_on_time}%", "badge": "BAD" if team_avg_on_time < 70 else ("WATCH" if team_avg_on_time < 85 else "GOOD"), "color": DIM_COLORS[2]},
+        ])
+
+        c1, c2 = st.columns(2)
+        with c1:
+            merged = per_emp_completion.merge(employees, left_on="maker_employee_id", right_on="employee_id", how="left")
+            merged["employee"] = merged["first_name"] + " " + merged["last_name"]
+            fig = go.Figure()
+            fig.add_trace(go.Bar(name="Assigned", x=merged["employee"], y=merged["assigned"], marker_color="#bcdfc9"))
+            fig.add_trace(go.Bar(name="Completed", x=merged["employee"], y=merged["completed"], marker_color=DIM_COLORS[2]))
+            fig.update_layout(barmode="group", xaxis_tickangle=-45)
+            chart_card("Tasks Assigned vs Completed", fig)
+        with c2:
+            fig = px.bar(x=list(ageing.keys()), y=list(ageing.values()), color_discrete_sequence=[BAD])
+            chart_card("Overdue Tasks by Ageing", fig)
+
+    # ================= Dimension 3 (7 KPIs) =================
+    if show_dim3:
+        client_hours = get_client_hours(engine, start_date, end_date)
+        service_share = get_service_time_share(engine, start_date, end_date)
+        completion_time = get_engagement_completion_time(engine)
+        pending_work = get_pending_work(engine, end_date)
+        dim3_status = "WATCH"
+
+        dim_header("3", "Client & Engagement Productivity", "Are client engagements being handled efficiently?", dim3_status, DIM_COLORS[3])
+        render_kpi_cards([
+            {"name": "Total Client Hours", "value": f"{client_hours['total_client_hours']} hrs", "badge": "TREND", "color": DIM_COLORS[3]},
+            {"name": "Top Client Hours", "value": f"{client_hours['top_client_hours']} hrs", "badge": "TREND", "color": DIM_COLORS[3]},
+            {"name": "Top Service Time Share", "value": f"{service_share['top_service_share_pct']}%", "badge": "TREND", "color": DIM_COLORS[3]},
+            {"name": "Avg Completion Time", "value": f"{completion_time['average_days']} days", "badge": "TREND" if completion_time['count'] == 0 else "WATCH", "color": DIM_COLORS[3]},
+            {"name": "Within-estimate Rate", "value": f"{completion_time['within_estimate_rate_pct']}%", "badge": "TREND" if completion_time['count'] == 0 else ("GOOD" if completion_time['within_estimate_rate_pct'] >= 80 else "WATCH"), "sub_text": "of closed engagements", "color": DIM_COLORS[3]},
+            {"name": "Open Pending Items", "value": pending_work["open_count"], "badge": "TREND", "color": DIM_COLORS[3]},
+            {"name": "Avg Pending Age", "value": f"{pending_work['average_age_days']} days", "badge": "WATCH", "color": DIM_COLORS[3]},
+        ])
+
+        c1, c2 = st.columns(2)
+        with c1:
+            top5 = client_hours["by_client"].head(5)
+            fig = px.bar(x=top5.values, y=top5.index, orientation="h", color_discrete_sequence=[DIM_COLORS[3]])
+            fig.update_layout(yaxis=dict(autorange="reversed"))
+            chart_card("Top 5 Clients by Hours Spent", fig)
+        with c2:
+            if not service_share["by_service_pct"].empty:
+                fig = px.pie(values=service_share["by_service_pct"].values, names=service_share["by_service_pct"].index, hole=0.55)
+                chart_card("Time Spent by Service Type", fig)
+            else:
+                st.caption("No service-linked timesheet data yet.")
+
+    # ================= Dimension 4 (11 KPIs) =================
+    if show_dim4:
+        pending_approvals = kpi_pending_approvals(engine, end_date)
+        unallocated = kpi_unallocated_tasks(engine)
+        delayed = kpi_delayed_engagements(engine, end_date)
+        missing_ts = kpi_missing_timesheets(engine, start_date, end_date)
+        bottleneck = kpi_bottleneck_stage(engine)
+        attendance_exc = kpi_attendance_exceptions(engine, start_date, end_date)
+        penalties = kpi_attendance_penalties(engine, start_date, end_date)
+        dim4_status = "BAD" if missing_ts["missing_rate_pct"] > 5 or pending_approvals["oldest_pending_days"] > 5 else "WATCH"
+
+        dim_header("4", "Operational Efficiency", "Where is the practice losing time or facing problems?", dim4_status, DIM_COLORS[4])
+        render_kpi_cards([
+            {"name": "Total Pending Approvals", "value": pending_approvals["total_pending_approvals"], "badge": "BAD" if pending_approvals["oldest_pending_days"] > 5 else "WATCH", "color": DIM_COLORS[4]},
+            {"name": "Oldest Pending Approval", "value": f"{pending_approvals['oldest_pending_days']} days", "badge": "BAD" if pending_approvals['oldest_pending_days'] > 5 else ("WATCH" if pending_approvals['oldest_pending_days'] > 2 else "GOOD"), "color": DIM_COLORS[4]},
+            {"name": "Unallocated Tasks", "value": unallocated, "badge": "BAD" if unallocated else "GOOD", "color": DIM_COLORS[4]},
+            {"name": "Delayed Engagements", "value": delayed["delayed_count"], "badge": "WATCH" if delayed["delayed_count"] else "GOOD", "color": DIM_COLORS[4]},
+            {"name": "Delay Rate", "value": f"{delayed['delay_rate_pct']}%", "badge": "BAD" if delayed['delay_rate_pct'] > 20 else ("WATCH" if delayed['delay_rate_pct'] > 10 else "GOOD"), "sub_text": "of active engagements", "color": DIM_COLORS[4]},
+            {"name": "Missing Timesheet Days", "value": missing_ts["missing_days_count"], "badge": "BAD" if missing_ts["missing_rate_pct"] > 5 else "WATCH", "color": DIM_COLORS[4]},
+            {"name": "Missing Timesheet Rate", "value": f"{missing_ts['missing_rate_pct']}%", "badge": "BAD" if missing_ts["missing_rate_pct"] > 5 else "WATCH", "color": DIM_COLORS[4]},
+            {"name": "Top Bottleneck Stage", "value": bottleneck.get("stage", "None"), "badge": "TREND", "sub_text": f"{bottleneck.get('count', 0)} tasks", "color": DIM_COLORS[4]},
+            {"name": "Late Arrivals", "value": attendance_exc["late_arrivals_count"], "badge": "WATCH", "color": DIM_COLORS[4]},
+            {"name": "Absent Days", "value": attendance_exc["absent_days_count"], "badge": "TREND", "color": DIM_COLORS[4]},
+            {"name": "Total Estimated Penalty", "value": f"Rs {penalties['total_estimated_penalty_rupees']:,.0f}", "badge": "WATCH", "color": DIM_COLORS[4]},
+        ])
+
+        c1, c2 = st.columns(2)
+        with c1:
+            if "all_stages" in bottleneck:
+                fig = px.bar(x=list(bottleneck["all_stages"].values()), y=list(bottleneck["all_stages"].keys()), orientation="h", color_discrete_sequence=[DIM_COLORS[4]])
+                chart_card("Open Tasks by Workflow Stage", fig)
+        with c2:
+            fig = px.bar(x=["Late", "Absent"], y=[attendance_exc["late_arrivals_count"], attendance_exc["absent_days_count"]], color_discrete_sequence=[DIM_COLORS[4]])
+            chart_card("Attendance Exceptions Summary", fig)
+
+with ai_col:
+    st.markdown('<div class="ai-panel">', unsafe_allow_html=True)
+    st.markdown("### AI Summary & Action Plan")
+    st.caption(f"Period: {start_date} to {end_date}")
+
+    cache_key = (str(start_date), str(end_date))
+    if st.session_state.get("kpi_cache_key") != cache_key:
+        with st.spinner("Collecting KPI data..."):
+            st.session_state["kpi_data_cache"] = collect_all_kpis(engine, start_date, end_date)
+            st.session_state["kpi_cache_key"] = cache_key
+
+    kpi_data = st.session_state["kpi_data_cache"]
+
+    if st.button("Generate AI Summary", use_container_width=True):
+        with st.spinner("AI is analysing..."):
+            st.session_state["ai_summary_text"] = generate_summary(kpi_data)
+
+    if "ai_summary_text" in st.session_state:
+        st.markdown(st.session_state["ai_summary_text"])
+
+    st.markdown("---")
+    st.markdown("**Chat with Data**")
+    user_q = st.text_input("Ask AI", placeholder='e.g. "Why is utilisation low today?"', label_visibility="collapsed")
+    if user_q:
+        with st.spinner("Thinking..."):
+            answer = ask_question(user_q, kpi_data)
+        st.markdown(answer)
+
+    st.markdown("</div>", unsafe_allow_html=True)
