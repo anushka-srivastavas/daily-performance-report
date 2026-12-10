@@ -107,6 +107,17 @@ For a dimension or full summary, add at the end:
 """
 
 
+SYSTEM_PROMPT += """
+
+CONSISTENCY RULE (CRITICAL):
+Before writing a badge label (GOOD/WATCH/BAD) for any metric, re-check it against
+the benchmark table. The badge label and the reasoning sentence must always agree.
+If your reasoning says a value falls in the WATCH range, the badge MUST say WATCH,
+not BAD. Never write a badge that contradicts the benchmark range you just cited.
+Double check every badge before finalizing your answer.
+"""
+
+
 def collect_all_kpis(engine, start_date, end_date):
     """Pulls current-period values for all 19 KPIs into one flat dict,
     ready to hand to the LLM as the data it is allowed to use."""
@@ -227,7 +238,7 @@ def generate_summary(kpi_data):
             {"role": "user", "content": user_message},
         ],
         temperature=0.3,
-        max_tokens=2000,
+        max_tokens=1400,
         reasoning_effort="low",
     )
     return response.choices[0].message.content
@@ -247,7 +258,7 @@ def ask_question(question, kpi_data):
             {"role": "user", "content": user_message},
         ],
         temperature=0.3,
-        max_tokens=1200,
+        max_tokens=900,
         reasoning_effort="low",
     )
     return response.choices[0].message.content
