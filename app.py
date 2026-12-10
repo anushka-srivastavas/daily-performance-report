@@ -31,6 +31,17 @@ from src.kpis_operational_efficiency import (
 from src.ai_analyst import collect_all_kpis, generate_summary, ask_question
 
 load_dotenv(os.path.join(os.getcwd(), ".env"))
+
+# On Streamlit Cloud, secrets live in st.secrets, not os.environ.
+# Copy them over so the rest of the code (which reads os.environ) works
+# the same way locally and when deployed.
+try:
+    for key in ["DATABASE_URL", "GROQ_API_KEY", "JWT_SECRET"]:
+        if key in st.secrets and key not in os.environ:
+            os.environ[key] = st.secrets[key]
+except Exception:
+    pass  # no secrets.toml locally -- that's fine, .env already loaded
+
 st.set_page_config(page_title="Daily Performance Report", layout="wide")
 
 NAVY = "#0a1f44"
