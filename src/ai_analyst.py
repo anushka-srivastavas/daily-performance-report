@@ -4,7 +4,12 @@ Follows System_Prompt.txt rules exactly (verbatim system prompt below).
 """
 import json
 import os
+import pandas as pd
 from groq import Groq
+
+
+def pd_notna(x):
+    return pd.notna(x)
 
 from src.kpis_resource_utilisation import (
     get_employee_utilisation, kpi_overall_utilisation_rate,
@@ -123,6 +128,30 @@ def collect_all_kpis(engine, start_date, end_date):
     completion_time = get_engagement_completion_time(engine)
     pending_work = get_pending_work(engine, end_date)
 
+    # Per-employee overdue task counts, joined with utilisation, for
+    # the "Staff to Review" section -- lets the AI answer employee-level
+    # questions instead of saying "Data not available".
+    open_tasks = tasks[~tasks["status"].isin(["COMPLETED", "CANCELLED"])].copy()
+    open_tasks = open_tasks[open_tasks["due_at"].notna()]
+    import pandas as _pd
+    overdue_tasks_df = open_tasks[open_tasks["due_at"] < _pd.Timestamp(end_date, tz="UTC")]
+    per_employee_overdue = (
+        overdue_tasks_df.groupby("maker_employee_id").size()
+        .reset_index(name="overdue_count")
+        .merge(employees, left_on="maker_employee_id", right_on="employee_id", how="left")
+        .merge(df_util[["employee_id", "utilisation_pct"]], on="employee_id", how="left")
+    )
+    per_employee_overdue["name"] = per_employee_overdue["first_name"] + " " + per_employee_overdue["last_name"]
+    per_employee_overdue = per_employee_overdue.sort_values("overdue_count", ascending=False).head(10)
+    staff_to_review = [
+        {
+            "name": row["name"],
+            "overdue_tasks": int(row["overdue_count"]),
+            "utilisation_pct": round(row["utilisation_pct"], 1) if pd_notna(row["utilisation_pct"]) else None,
+        }
+        for _, row in per_employee_overdue.iterrows()
+    ]
+
     pending_approvals = kpi_pending_approvals(engine, end_date)
     unallocated = kpi_unallocated_tasks(engine)
     delayed = kpi_delayed_engagements(engine, end_date)
@@ -148,6 +177,7 @@ def collect_all_kpis(engine, start_date, end_date):
             "overdue_rate_pct": overdue_rate,
             "overdue_ageing": ageing,
             "team_average_on_time_rate_pct": team_avg_on_time,
+            "staff_to_review": staff_to_review,
         },
         "dimension_3_client_engagement": {
             "total_client_hours": client_hours["total_client_hours"],
