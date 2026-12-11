@@ -107,6 +107,9 @@ st.markdown(
     .chart-title {{ font-size: 12px; font-weight: 600; color: #222; margin-bottom: 2px; }}
     .ai-panel {{ background-color: {NAVY}; border-radius: 8px; padding: 16px; color: white; max-height: 720px; overflow-y: auto; position: sticky; top: 16px; }}
     .ai-panel h3 {{ color: white; font-size: 15px; }}
+    div[data-testid="stVerticalBlockBorderWrapper"] {{
+        max-width: 820px; margin-left: auto; margin-right: auto;
+    }}
     </style>
     """,
     unsafe_allow_html=True,
@@ -474,23 +477,27 @@ def render_ai_report():
                 headers = {
                     "Overall": ("#0a1f44", "#eef1fa"),
                     "Status": ("#0a1f44", "#eef1fa"),
+                    "Critical Focus Areas": ("#b3261e", "#F4B8B8"),
+                    "Critical Focus": ("#b3261e", "#F4B8B8"),
                     "Critical": ("#b3261e", "#F4B8B8"),
                     "Admin actions": ("#0a1f44", "#eef1fa"),
+                    "Actions": ("#0a1f44", "#eef1fa"),
+                    "Good News": ("#1a7a3c", "#BFE6CB"),
                     "Good": ("#1a7a3c", "#BFE6CB"),
+                    "Top 3 priorities": ("#0a1f44", "#eef1fa"),
                     "Top 3": ("#0a1f44", "#eef1fa"),
                 }
                 def _header_repl(m):
                     label = m.group(1)
                     suffix = m.group(2) or ""
-                    key = label if label in headers else label.split(" (")[0]
-                    txt_color, bg_color = headers.get(key, ("#0a1f44", "#eef1fa"))
+                    txt_color, bg_color = headers.get(label, ("#0a1f44", "#eef1fa"))
                     return (
-                        f'<div style="display:inline-block; background-color:{bg_color}; color:{txt_color}; '
+                        f'<br><br><div style="display:inline-block; background-color:{bg_color}; color:{txt_color}; '
                         f'font-weight:800; padding:3px 10px; border-radius:6px; margin:6px 0 2px 0;">'
                         f'{label}{suffix}:</div><br>'
                     )
                 text = _re.sub(
-                    r'(?m)^(Overall|Status|Critical|Admin actions|Good|Top 3)( \([^)]*\))?:',
+                    r'(Overall|Status|Critical Focus Areas|Critical Focus|Critical|Admin actions|Actions|Good News|Good|Top 3 priorities|Top 3)( \([^)]*\))?:',
                     _header_repl,
                     text,
                 )
