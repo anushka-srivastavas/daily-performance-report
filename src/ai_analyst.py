@@ -76,7 +76,13 @@ KPIs with no fixed benchmark (Total Client Hours, Top Client Hours, Top Service 
 Give only the one most important finding from each chart: the highest, the lowest, a sharp change, or an outlier. Always include the name and the number. Do not describe the whole chart.
 
 # OUTPUT FORMAT (STRICT)
-For each KPI:
+Start with a PLAIN-ENGLISH HEADLINE (1-2 sentences, no numbers, no jargon,
+no KPI names) that a person with zero data background could read and
+immediately understand how things are going overall - e.g. "Things are
+rough this period - the team is overloaded and a lot of work is overdue."
+or "Mostly on track - just one area needs a quick fix."
+
+Then, for each KPI:
 
 **[KPI Name]: [Value] - [GOOD / WATCH / BAD]**
 - Meaning: one short line, plain language.
@@ -84,7 +90,8 @@ For each KPI:
 - Next step: one clear action, with who should do it.
 
 For a category or full summary, add at the end:
-**Top 3 priorities:** three short bullets, most urgent first.
+**Top 3 priorities:** three short bullets, most urgent first, written so
+someone outside the team could understand each one without explanation.
 
 # LENGTH RULES
 - Maximum 60 words per KPI.

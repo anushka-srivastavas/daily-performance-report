@@ -30,6 +30,10 @@ from src.kpis_operational_efficiency import (
 )
 from src.ai_analyst import collect_all_kpis, generate_summary, ask_question
 
+@st.cache_data(ttl=14400, show_spinner=False)  # 4 hours -> ~6 calls/day max
+def cached_generate_summary(scoped_data, _dim_choice, _start_d, _end_d):
+    return generate_summary(scoped_data)
+
 load_dotenv(os.path.join(os.getcwd(), ".env"))
 
 # On Streamlit Cloud, secrets live in st.secrets, not os.environ.
@@ -50,6 +54,12 @@ WATCH = "#FCE2A8"
 BAD = "#F4B8B8"
 TREND = "#D7D9DD"
 BADGE_COLORS = {"GOOD": GOOD, "WATCH": WATCH, "BAD": BAD, "TREND": TREND}
+
+SHOW_CHAT = False  # flip to True to bring the chat box back
+SHOW_GLANCE = False  # flip to True to bring the GOOD/WATCH/BAD strip back
+
+SHOW_CHAT = False  # flip to True to bring the chat box back
+SHOW_GLANCE = False  # flip to True to bring the GOOD/WATCH/BAD strip back
 DIM_COLORS = {1: "#1e88a8", 2: "#2e7d4f", 3: "#c9741f", 4: "#6c4fa1"}
 
 st.markdown(
@@ -82,7 +92,12 @@ st.markdown(
     .kpi-card:hover {{ box-shadow: 0 4px 10px rgba(0,0,0,0.10); }}
     .kpi-name {{ font-size: 12px; color: #555; font-weight: 600; display:flex; justify-content:space-between; align-items:flex-start; gap: 6px; line-height: 1.3; }}
     .kpi-name span:first-child {{ flex: 1; }}
-    .kpi-value {{ font-size: 22px; font-weight: 800; color: #0a1f44; line-height: 1.2; }}
+    .kpi-value {{
+        font-size: 26px; font-weight: 800; line-height: 1.2;
+        background: linear-gradient(135deg, #0a1f44 0%, #2d4a8a 50%, #0a1f44 100%);
+        -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+        background-clip: text; letter-spacing: 0.2px;
+    }}
     .kpi-sub {{ font-size: 11px; color: #888; line-height: 1.3; }}
     .badge {{ font-size: 9.5px; font-weight: 700; padding: 2px 8px; border-radius: 10px; color: #2b2b2b; letter-spacing: 0.3px; }}
     .chart-card {{
@@ -98,26 +113,30 @@ st.markdown(
 )
 
 
-def kpi_card(name, value, badge, sub_text="", accent_color="#0a1f44"):
+def kpi_card(name, value, badge, sub_text="", accent_color="#0a1f44", delta=None):
     color = BADGE_COLORS.get(badge, TREND)
+    delta_html = ""
+    if delta is not None:
+        arrow = "\u25b2" if delta > 0 else ("\u25bc" if delta < 0 else "\u2014")
+        delta_html = f'<span style="font-size:12px; font-weight:800; color:#555; margin-left:8px;">{arrow} {abs(delta)}% vs last period</span>'
     st.markdown(
         f"""<div class="kpi-card" style="--card-color:{accent_color};">
             <div class="kpi-name"><span>{name}</span><span class="badge" style="background-color:{color};">{badge}</span></div>
             <div class="kpi-value">{value}</div>
-            <div class="kpi-sub">{sub_text}</div>
+            <div class="kpi-sub">{sub_text}{delta_html}</div>
         </div>""",
         unsafe_allow_html=True,
     )
 
 
 def render_kpi_cards(cards, per_row=4):
-    """cards is a list of dicts with keys: name, value, badge, sub_text (optional)."""
+    """cards is a list of dicts with keys: name, value, badge, sub_text (optional), delta (optional)."""
     for i in range(0, len(cards), per_row):
         row = cards[i:i + per_row]
         cols = st.columns(per_row)
         for col, card in zip(cols, row):
             with col:
-                kpi_card(card["name"], card["value"], card["badge"], card.get("sub_text", ""), card["color"])
+                kpi_card(card["name"], card["value"], card["badge"], card.get("sub_text", ""), card["color"], card.get("delta"))
 
 
 def chart_card(title, fig, height=230):
@@ -152,16 +171,16 @@ st.markdown(
 )
 
 if "view" not in st.session_state:
-    st.session_state["view"] = "dashboard"
+    st.session_state["view"] = "report"
 
 nav_col1, nav_col2, nav_spacer = st.columns([1.3, 1.3, 5.4])
 with nav_col1:
-    if st.button("Dashboard", width='stretch', type=("primary" if st.session_state["view"] == "dashboard" else "secondary")):
-        st.session_state["view"] = "dashboard"
-        st.rerun()
-with nav_col2:
     if st.button("AI Report", width='stretch', type=("primary" if st.session_state["view"] == "report" else "secondary")):
         st.session_state["view"] = "report"
+        st.rerun()
+with nav_col2:
+    if st.button("Dashboard", width='stretch', type=("primary" if st.session_state["view"] == "dashboard" else "secondary")):
+        st.session_state["view"] = "dashboard"
         st.rerun()
 
 period_col, dim_col = st.columns([5, 2])
@@ -189,6 +208,15 @@ else:
     date_range = st.date_input("Custom range", value=(today.replace(day=1), today))
     start_date, end_date = date_range if isinstance(date_range, tuple) and len(date_range) == 2 else (today.replace(day=1), today)
 
+_period_len_days = (end_date - start_date).days + 1
+prev_end_date = start_date - datetime.timedelta(days=1)
+prev_start_date = prev_end_date - datetime.timedelta(days=_period_len_days - 1)
+
+def _pct_change(curr, prev):
+    if prev in (None, 0) or curr is None:
+        return None
+    return round((curr - prev) / prev * 100, 1)
+
 show_dim1 = dimension_choice in ["All", "Resource Utilisation"]
 show_dim2 = dimension_choice in ["All", "Employee Productivity"]
 show_dim3 = dimension_choice in ["All", "Client & Engagement"]
@@ -207,9 +235,13 @@ def render_dashboard():
         over_pct = under_over["overloaded_count"] / staff_n * 100
         dim1_status = "BAD" if under_pct > 25 or overall_rate < 60 else ("WATCH" if under_pct > 10 or overall_rate < 75 else "GOOD")
 
+        df_util_prev = get_employee_utilisation(engine, prev_start_date, prev_end_date)
+        overall_rate_prev = kpi_overall_utilisation_rate(df_util_prev) if len(df_util_prev) else None
+        overall_rate_delta = _pct_change(overall_rate, overall_rate_prev)
+
         dim_header("1", "Resource Utilisation", "Are we using available employee capacity effectively?", dim1_status, DIM_COLORS[1])
         render_kpi_cards([
-            {"name": "Overall Utilisation Rate", "value": f"{overall_rate}%", "badge": "WATCH" if not (75 <= overall_rate <= 95) else "GOOD", "sub_text": "of 9 hrs available", "color": DIM_COLORS[1]},
+            {"name": "Overall Utilisation Rate", "value": f"{overall_rate}%", "badge": "WATCH" if not (75 <= overall_rate <= 95) else "GOOD", "sub_text": "of 9 hrs available", "color": DIM_COLORS[1], "delta": overall_rate_delta},
             {"name": "Workload Gap", "value": f"{workload_gap} hrs", "badge": "WATCH", "sub_text": "busiest vs least", "color": DIM_COLORS[1]},
             {"name": "Underutilised Resources", "value": f"{under_over['underutilised_count']} of {staff_n}", "badge": "BAD" if under_pct > 25 else "WATCH", "sub_text": f"{under_pct:.0f}% of staff", "color": DIM_COLORS[1]},
             {"name": "Overloaded Resources", "value": f"{under_over['overloaded_count']} of {staff_n}", "badge": "WATCH" if under_over['overloaded_count'] else "GOOD", "sub_text": f"{over_pct:.0f}% of staff", "color": DIM_COLORS[1]},
@@ -302,6 +334,8 @@ def render_dashboard():
         unallocated = kpi_unallocated_tasks(engine)
         delayed = kpi_delayed_engagements(engine, end_date)
         missing_ts = kpi_missing_timesheets(engine, start_date, end_date)
+        missing_ts_prev = kpi_missing_timesheets(engine, prev_start_date, prev_end_date)
+        missing_ts_delta = _pct_change(missing_ts["missing_rate_pct"], missing_ts_prev["missing_rate_pct"])
         bottleneck = kpi_bottleneck_stage(engine)
         attendance_exc = kpi_attendance_exceptions(engine, start_date, end_date)
         penalties = kpi_attendance_penalties(engine, start_date, end_date)
@@ -315,7 +349,7 @@ def render_dashboard():
             {"name": "Delayed Engagements", "value": delayed["delayed_count"], "badge": "WATCH" if delayed["delayed_count"] else "GOOD", "color": DIM_COLORS[4]},
             {"name": "Delay Rate", "value": f"{delayed['delay_rate_pct']}%", "badge": "BAD" if delayed['delay_rate_pct'] > 20 else ("WATCH" if delayed['delay_rate_pct'] > 10 else "GOOD"), "sub_text": "of active engagements", "color": DIM_COLORS[4]},
             {"name": "Missing Timesheet Days", "value": missing_ts["missing_days_count"], "badge": "BAD" if missing_ts["missing_rate_pct"] > 5 else "WATCH", "color": DIM_COLORS[4]},
-            {"name": "Missing Timesheet Rate", "value": f"{missing_ts['missing_rate_pct']}%", "badge": "BAD" if missing_ts["missing_rate_pct"] > 5 else "WATCH", "color": DIM_COLORS[4]},
+            {"name": "Missing Timesheet Rate", "value": f"{missing_ts['missing_rate_pct']}%", "badge": "BAD" if missing_ts["missing_rate_pct"] > 5 else "WATCH", "color": DIM_COLORS[4], "delta": missing_ts_delta},
             {"name": "Top Bottleneck Stage", "value": bottleneck.get("stage", "None"), "badge": "TREND", "sub_text": f"{bottleneck.get('count', 0)} tasks", "color": DIM_COLORS[4]},
             {"name": "Late Arrivals", "value": attendance_exc["late_arrivals_count"], "badge": "WATCH", "color": DIM_COLORS[4]},
             {"name": "Absent Days", "value": attendance_exc["absent_days_count"], "badge": "TREND", "color": DIM_COLORS[4]},
@@ -337,7 +371,6 @@ def render_ai_report():
 
     st.markdown("## AI Summary & Action Plan")
     st.caption(f"Period: {start_date} to {end_date}  |  Category: {dimension_choice}")
-    st.info("Scroll down to ask the AI questions about this data in real time.")
 
     DIMENSION_KEY_MAP = {
         "Resource Utilisation": "dimension_1_resource_utilisation",
@@ -359,7 +392,7 @@ def render_ai_report():
             st.session_state["kpi_cache_key"] = cache_key
         with st.spinner("AI is analysing..."):
             scoped_data = filtered_for_summary(st.session_state["kpi_data_cache"], dimension_choice)
-            st.session_state["ai_summary_text"] = generate_summary(scoped_data)
+            st.session_state["ai_summary_text"] = cached_generate_summary(scoped_data, dimension_choice, str(start_date), str(end_date))
             st.session_state["ai_summary_generated_at"] = datetime.datetime.now().strftime("%I:%M %p, %d %b %Y")
 
     kpi_data = st.session_state["kpi_data_cache"]
@@ -393,52 +426,94 @@ def render_ai_report():
         watch_count = len(_re.findall(r"\bWATCH\b", summary_text))
         bad_count = len(_re.findall(r"\bBAD\b", summary_text))
 
-        glance1, glance2, glance3 = st.columns(3)
-        with glance1:
-            st.markdown(
-                f'<div style="background-color:#BFE6CB; border-radius:10px; padding:14px; text-align:center;">'
-                f'<div style="font-size:28px; font-weight:800; color:#1a1a1a;">{good_count}</div>'
-                f'<div style="color:#1a1a1a; font-size:13px;">GOOD</div></div>',
-                unsafe_allow_html=True,
-            )
-        with glance2:
-            st.markdown(
-                f'<div style="background-color:#FCE2A8; border-radius:10px; padding:14px; text-align:center;">'
-                f'<div style="font-size:28px; font-weight:800; color:#1a1a1a;">{watch_count}</div>'
-                f'<div style="color:#1a1a1a; font-size:13px;">WATCH</div></div>',
-                unsafe_allow_html=True,
-            )
-        with glance3:
-            st.markdown(
-                f'<div style="background-color:#F4B8B8; border-radius:10px; padding:14px; text-align:center;">'
-                f'<div style="font-size:28px; font-weight:800; color:#1a1a1a;">{bad_count}</div>'
-                f'<div style="color:#1a1a1a; font-size:13px;">BAD</div></div>',
-                unsafe_allow_html=True,
-            )
+        if bad_count > 0:
+            _banner_txt = "Overall: Needs urgent attention"
+        elif watch_count > 0:
+            _banner_txt = "Overall: Keep an eye on a few areas"
+        else:
+            _banner_txt = "Overall: On track"
+
+        if SHOW_GLANCE:
+            glance1, glance2, glance3 = st.columns(3)
+            with glance1:
+                st.markdown(
+                    f'<div style="background-color:#BFE6CB; border-radius:10px; padding:14px; text-align:center;">'
+                    f'<div style="font-size:32px; font-weight:900; color:#1a1a1a; letter-spacing:0.3px;">{good_count}</div>'
+                    f'<div style="color:#1a1a1a; font-size:13px;">GOOD</div></div>',
+                    unsafe_allow_html=True,
+                )
+            with glance2:
+                st.markdown(
+                    f'<div style="background-color:#FCE2A8; border-radius:10px; padding:14px; text-align:center;">'
+                    f'<div style="font-size:32px; font-weight:900; color:#1a1a1a; letter-spacing:0.3px;">{watch_count}</div>'
+                    f'<div style="color:#1a1a1a; font-size:13px;">WATCH</div></div>',
+                    unsafe_allow_html=True,
+                )
+            with glance3:
+                st.markdown(
+                    f'<div style="background-color:#F4B8B8; border-radius:10px; padding:14px; text-align:center;">'
+                    f'<div style="font-size:32px; font-weight:900; color:#1a1a1a; letter-spacing:0.3px;">{bad_count}</div>'
+                    f'<div style="color:#1a1a1a; font-size:13px;">BAD</div></div>',
+                    unsafe_allow_html=True,
+                )
 
         st.markdown("")
 
     report_box = st.container(border=True)
     with report_box:
         if "ai_summary_text" in st.session_state:
-            st.markdown(st.session_state["ai_summary_text"])
+            def _highlight_numbers(text):
+                num_style = 'font-weight:800; color:#0a1f44; background-color:#eef1fa; padding:1px 7px; border-radius:6px;'
+                date_style = 'font-weight:800; color:#7a4b00; background-color:#fdf0d8; padding:1px 7px; border-radius:6px;'
 
-        st.markdown("---")
-        st.markdown("**Chat with Data**")
+                text = _re.sub(r'(\d+\.?\d*%)', rf'<span style="{num_style}">\1</span>', text)
+                text = _re.sub(r'(\b\d+/\d+\b)', rf'<span style="{num_style}">\1</span>', text)
+                text = _re.sub(r'(Rs\.?\s?[\d,]+(?:\.\d+)?)', rf'<span style="{num_style}">\1</span>', text)
+                text = _re.sub(r'(\b\d{4}-\d{2}-\d{2}\b)', rf'<span style="{date_style}">\1</span>', text)
 
-        for turn in st.session_state["chat_history"]:
-            st.chat_message("user").markdown(turn["question"])
-            st.chat_message("assistant").markdown(turn["answer"])
+                headers = {
+                    "Overall": ("#0a1f44", "#eef1fa"),
+                    "Status": ("#0a1f44", "#eef1fa"),
+                    "Critical": ("#b3261e", "#F4B8B8"),
+                    "Admin actions": ("#0a1f44", "#eef1fa"),
+                    "Good": ("#1a7a3c", "#BFE6CB"),
+                    "Top 3": ("#0a1f44", "#eef1fa"),
+                }
+                def _header_repl(m):
+                    label = m.group(1)
+                    suffix = m.group(2) or ""
+                    key = label if label in headers else label.split(" (")[0]
+                    txt_color, bg_color = headers.get(key, ("#0a1f44", "#eef1fa"))
+                    return (
+                        f'<div style="display:inline-block; background-color:{bg_color}; color:{txt_color}; '
+                        f'font-weight:800; padding:3px 10px; border-radius:6px; margin:6px 0 2px 0;">'
+                        f'{label}{suffix}:</div><br>'
+                    )
+                text = _re.sub(
+                    r'(?m)^(Overall|Status|Critical|Admin actions|Good|Top 3)( \([^)]*\))?:',
+                    _header_repl,
+                    text,
+                )
+                return text
+            st.markdown(_highlight_numbers(st.session_state["ai_summary_text"]), unsafe_allow_html=True)
 
-        with st.form(key="chat_form", clear_on_submit=True):
-            user_q = st.text_input("Ask AI", placeholder='e.g. "Why is utilisation low today?"', label_visibility="collapsed")
-            submitted = st.form_submit_button("Ask")
+        if SHOW_CHAT:
+            st.markdown("---")
+            st.markdown("**Chat with Data**")
 
-        if submitted and user_q.strip():
-            with st.spinner("Thinking..."):
-                answer = ask_question(user_q, kpi_data)
-            st.session_state["chat_history"].append({"question": user_q, "answer": answer})
-            st.rerun()
+            for turn in st.session_state["chat_history"]:
+                st.chat_message("user").markdown(turn["question"])
+                st.chat_message("assistant").markdown(turn["answer"])
+
+            with st.form(key="chat_form", clear_on_submit=True):
+                user_q = st.text_input("Ask AI", placeholder='e.g. "Why is utilisation low today?"', label_visibility="collapsed")
+                submitted = st.form_submit_button("Ask")
+
+            if submitted and user_q.strip():
+                with st.spinner("Thinking..."):
+                    answer = ask_question(user_q, kpi_data)
+                st.session_state["chat_history"].append({"question": user_q, "answer": answer})
+                st.rerun()
 
 
 if st.session_state["view"] == "dashboard":
