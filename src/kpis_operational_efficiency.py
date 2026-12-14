@@ -239,3 +239,26 @@ if __name__ == "__main__":
     print("KPI 4.5 Bottleneck Stage:", kpi_bottleneck_stage(engine))
     print("KPI 4.6 Attendance Exceptions:", kpi_attendance_exceptions(engine, start, today))
     print("KPI 4.7 Attendance Penalties:", kpi_attendance_penalties(engine, start, today))
+
+def kpi_task_reassignment_rate(engine, start_date, end_date):
+    """KPI 4.NEW: % of tasks assigned in the period that were reassigned
+    at least once (more than one row in task_assignments for that task)."""
+    with engine.connect() as conn:
+        assignments = pd.read_sql(text(
+            "SELECT task_id FROM task_assignments "
+            "WHERE assigned_at::date BETWEEN :start AND :end"
+        ), conn, params={"start": start_date, "end": end_date})
+
+    if assignments.empty:
+        return {"reassigned_count": 0, "total_assigned_tasks": 0, "reassignment_rate_pct": 0.0}
+
+    counts = assignments.groupby("task_id").size()
+    total_assigned_tasks = len(counts)
+    reassigned_count = int((counts > 1).sum())
+    reassignment_rate_pct = round(reassigned_count / total_assigned_tasks * 100, 2) if total_assigned_tasks else 0.0
+
+    return {
+        "reassigned_count": reassigned_count,
+        "total_assigned_tasks": total_assigned_tasks,
+        "reassignment_rate_pct": reassignment_rate_pct,
+    }

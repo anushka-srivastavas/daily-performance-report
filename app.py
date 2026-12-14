@@ -18,6 +18,7 @@ from src.kpis_resource_utilisation import (
 from src.kpis_employee_productivity import (
     get_tasks, kpi_task_completion_rate, kpi_on_time_completion_rate,
     kpi_average_time_per_task, kpi_overdue_tasks, kpi_team_average_on_time_rate,
+    kpi_review_changes_requested_rate,
 )
 from src.kpis_client_engagement import (
     get_client_hours, get_service_time_share,
@@ -26,7 +27,7 @@ from src.kpis_client_engagement import (
 from src.kpis_operational_efficiency import (
     kpi_pending_approvals, kpi_unallocated_tasks, kpi_delayed_engagements,
     kpi_missing_timesheets, kpi_bottleneck_stage, kpi_attendance_exceptions,
-    kpi_attendance_penalties,
+    kpi_attendance_penalties, kpi_task_reassignment_rate,
 )
 from src.ai_analyst import collect_all_kpis, generate_summary, ask_question
 
@@ -274,6 +275,7 @@ def render_dashboard():
         avg_hours, by_priority = kpi_average_time_per_task(tasks, timesheets)
         overdue_count, overdue_rate, ageing = kpi_overdue_tasks(tasks, end_date)
         team_avg_on_time = kpi_team_average_on_time_rate(tasks)
+        review_stats = kpi_review_changes_requested_rate(engine, start_date, end_date)
         dim2_status = "BAD" if on_time_pct < 70 or overdue_rate > 15 else ("WATCH" if on_time_pct < 85 or overdue_rate > 5 else "GOOD")
 
         dim_header("2", "Employee Productivity", "Are employees completing their work effectively?", dim2_status, DIM_COLORS[2])
@@ -284,6 +286,7 @@ def render_dashboard():
             {"name": "Overdue Tasks", "value": overdue_count, "badge": "BAD" if overdue_rate > 15 else "WATCH", "sub_text": f"{overdue_rate}% of open tasks", "color": DIM_COLORS[2]},
             {"name": "Overdue Rate", "value": f"{overdue_rate}%", "badge": "BAD" if overdue_rate > 15 else ("WATCH" if overdue_rate > 5 else "GOOD"), "sub_text": "of open tasks", "color": DIM_COLORS[2]},
             {"name": "Team Avg On-time Rate", "value": f"{team_avg_on_time}%", "badge": "BAD" if team_avg_on_time < 70 else ("WATCH" if team_avg_on_time < 85 else "GOOD"), "color": DIM_COLORS[2]},
+            {"name": "Review Changes-Requested Rate", "value": f"{review_stats['changes_requested_rate_pct']}%", "badge": "BAD" if review_stats["changes_requested_rate_pct"] > 30 else ("WATCH" if review_stats["changes_requested_rate_pct"] > 15 else "GOOD"), "sub_text": f"{review_stats['changes_requested_count']} of {review_stats['total_reviews']} reviews", "color": DIM_COLORS[2]},
         ])
 
         c1, c2 = st.columns(2)
@@ -321,7 +324,8 @@ def render_dashboard():
         c1, c2 = st.columns(2)
         with c1:
             top5 = client_hours["by_client"].head(5)
-            fig = px.bar(x=top5.values, y=top5.index, orientation="h", color_discrete_sequence=[DIM_COLORS[3]])
+            top5_df = pd.DataFrame({"client": top5.index.astype(str), "hours": top5.values})
+            fig = px.bar(top5_df, x="hours", y="client", orientation="h", color_discrete_sequence=[DIM_COLORS[3]])
             fig.update_layout(yaxis=dict(autorange="reversed"))
             chart_card("Top 5 Clients by Hours Spent", fig)
         with c2:
@@ -342,6 +346,7 @@ def render_dashboard():
         bottleneck = kpi_bottleneck_stage(engine)
         attendance_exc = kpi_attendance_exceptions(engine, start_date, end_date)
         penalties = kpi_attendance_penalties(engine, start_date, end_date)
+        reassignment = kpi_task_reassignment_rate(engine, start_date, end_date)
         dim4_status = "BAD" if missing_ts["missing_rate_pct"] > 5 or pending_approvals["oldest_pending_days"] > 5 else "WATCH"
 
         dim_header("4", "Operational Efficiency", "Where is the practice losing time or facing problems?", dim4_status, DIM_COLORS[4])
@@ -353,6 +358,7 @@ def render_dashboard():
             {"name": "Delay Rate", "value": f"{delayed['delay_rate_pct']}%", "badge": "BAD" if delayed['delay_rate_pct'] > 20 else ("WATCH" if delayed['delay_rate_pct'] > 10 else "GOOD"), "sub_text": "of active engagements", "color": DIM_COLORS[4]},
             {"name": "Missing Timesheet Days", "value": missing_ts["missing_days_count"], "badge": "BAD" if missing_ts["missing_rate_pct"] > 5 else "WATCH", "color": DIM_COLORS[4]},
             {"name": "Missing Timesheet Rate", "value": f"{missing_ts['missing_rate_pct']}%", "badge": "BAD" if missing_ts["missing_rate_pct"] > 5 else "WATCH", "color": DIM_COLORS[4], "delta": missing_ts_delta},
+            {"name": "Task Reassignment Rate", "value": f"{reassignment['reassignment_rate_pct']}%", "badge": "BAD" if reassignment["reassignment_rate_pct"] > 20 else ("WATCH" if reassignment["reassignment_rate_pct"] > 10 else "GOOD"), "sub_text": f"{reassignment['reassigned_count']} of {reassignment['total_assigned_tasks']} tasks", "color": DIM_COLORS[4]},
             {"name": "Top Bottleneck Stage", "value": bottleneck.get("stage", "None"), "badge": "TREND", "sub_text": f"{bottleneck.get('count', 0)} tasks", "color": DIM_COLORS[4]},
             {"name": "Late Arrivals", "value": attendance_exc["late_arrivals_count"], "badge": "WATCH", "color": DIM_COLORS[4]},
             {"name": "Absent Days", "value": attendance_exc["absent_days_count"], "badge": "TREND", "color": DIM_COLORS[4]},
@@ -462,45 +468,102 @@ def render_ai_report():
 
         st.markdown("")
 
+    st.markdown(
+        '<style>'
+        'div[data-testid="stVerticalBlockBorderWrapper"] h2 { margin-top:8px !important; margin-bottom:4px !important; }'
+        'div[data-testid="stVerticalBlockBorderWrapper"] h3 { margin-top:4px !important; margin-bottom:4px !important; }'
+        'div[data-testid="stVerticalBlockBorderWrapper"] p { margin-top:2px !important; margin-bottom:10px !important; }'
+        '</style>',
+        unsafe_allow_html=True,
+    )
     report_box = st.container(border=True)
     with report_box:
         if "ai_summary_text" in st.session_state:
             def _highlight_numbers(text):
-                num_style = 'font-weight:800; color:#0a1f44; background-color:#eef1fa; padding:1px 7px; border-radius:6px;'
-                date_style = 'font-weight:800; color:#7a4b00; background-color:#fdf0d8; padding:1px 7px; border-radius:6px;'
+                num_style = 'font-weight:800; color:#0a1f44; background-color:#eef1fa; padding:0px 3px; border-radius:4px;'
+                date_style = 'font-weight:800; color:#7a4b00; background-color:#fdf0d8; padding:0px 3px; border-radius:4px;'
 
+                # Collapse any run of 3+ blank lines the AI leaves behind down to one blank line
+                text = _re.sub(r'\n{3,}', '\n\n', text)
+
+                # Safety net: if the AI still invents its own title/date line at the
+                # top despite being told not to, strip it - the app already shows the
+                # real period above the report.
+                text = _re.sub(r'^#+\s*Daily Management Intelligence Report\s*\n+', '', text)
+                text = _re.sub(r'^\*{0,2}Period:.*\n+', '', text, flags=_re.IGNORECASE)
+
+                # Safety net: force a line break before Owner:/Timing:/Success
+                # check: wherever they appear, however the AI punctuates around them.
+                text = _re.sub(r'(?<!\n)\s*(Owner:)', r'\n\1', text)
+                text = _re.sub(r'(?<!\n)\s*(Timing:)', r'\n\1', text)
+                text = _re.sub(r'(?<!\n)\s*(Success check:)', r'\n\1', text)
+
+                # Cleanup: collapse any double colon left behind by the title
+                # separator above, regardless of which side added the extra one.
+                text = _re.sub(r':{2,}', ':', text)
+
+                # Force the action title onto its own line, separated from its body,
+                # for numbered priority actions like "1. **Title** Body text..."
+                text = _re.sub(r'(^\d+\.\s*\*\*[^*\n]+\*\*)\s*(?!:|-|\n)', r'\1:\n', text, flags=_re.MULTILINE)
+
+
+                # If the AI wrote a category name as its own markdown heading
+                # (### Resource utilisation) instead of bold inline text,
+                # normalise it to plain "Label:" so the pill-box regex below catches it.
+                category_names = (
+                    "Resource utilisation|Resource Utilisation|"
+                    "Employee productivity|Employee Productivity|"
+                    "Client & engagement productivity|Client & Engagement Productivity|"
+                    "Operational efficiency|Operational Efficiency"
+                )
+                text = _re.sub(
+                    rf'^#{{1,6}}\s*\*{{0,2}}({category_names})\*{{0,2}}\s*:?\s*$',
+                    r'**\1:**',
+                    text,
+                    flags=_re.MULTILINE,
+                )
+
+                # Full numeric ranges first (e.g. "75-95%" or "75\u201395%"), so we never
+                # split a range into one highlighted number and one bare number.
+                text = _re.sub(r'(\d+\.?\d*\s*[-\u2013]\s*\d+\.?\d*%)', rf'<span style="{num_style}">\1</span>', text)
                 text = _re.sub(r'(\d+\.?\d*%)', rf'<span style="{num_style}">\1</span>', text)
                 text = _re.sub(r'(\b\d+/\d+\b)', rf'<span style="{num_style}">\1</span>', text)
-                text = _re.sub(r'(Rs\.?\s?[\d,]+(?:\.\d+)?)', rf'<span style="{num_style}">\1</span>', text)
+                text = _re.sub(r'(Rs\.?\s?[\d,]+(?:\.\d+)?|\u20b9\s?[\d,]+(?:\.\d+)?)', rf'<span style="{num_style}">\1</span>', text)
                 text = _re.sub(r'(\b\d{4}-\d{2}-\d{2}\b)', rf'<span style="{date_style}">\1</span>', text)
 
-                headers = {
-                    "Overall": ("#0a1f44", "#eef1fa"),
-                    "Status": ("#0a1f44", "#eef1fa"),
-                    "Critical Focus Areas": ("#b3261e", "#F4B8B8"),
-                    "Critical Focus": ("#b3261e", "#F4B8B8"),
-                    "Critical": ("#b3261e", "#F4B8B8"),
-                    "Admin actions": ("#0a1f44", "#eef1fa"),
-                    "Actions": ("#0a1f44", "#eef1fa"),
-                    "Good News": ("#1a7a3c", "#BFE6CB"),
-                    "Good": ("#1a7a3c", "#BFE6CB"),
-                    "Top 3 priorities": ("#0a1f44", "#eef1fa"),
-                    "Top 3": ("#0a1f44", "#eef1fa"),
-                }
-                def _header_repl(m):
-                    label = m.group(1)
-                    suffix = m.group(2) or ""
-                    txt_color, bg_color = headers.get(label, ("#0a1f44", "#eef1fa"))
-                    return (
-                        f'<br><br><div style="display:inline-block; background-color:{bg_color}; color:{txt_color}; '
-                        f'font-weight:800; padding:3px 10px; border-radius:6px; margin:6px 0 2px 0;">'
-                        f'{label}{suffix}:</div><br>'
+                # Match each category loosely (DeepSeek varies "&" vs "and", and casing,
+                # run to run) and always print it back with the same canonical label.
+                category_patterns = [
+                    (r'Resource utilisation', 'Resource utilisation'),
+                    (r'Employee productivity', 'Employee productivity'),
+                    (r'Client\s*(?:&|and)\s*engagement productivity', 'Client & engagement productivity'),
+                    (r'Operational efficiency', 'Operational efficiency'),
+                ]
+                for pattern, canonical_label in category_patterns:
+                    def _header_repl(m, canonical_label=canonical_label):
+                        return (
+                            f'<span style="font-weight:800; font-style:italic; color:#1565C0;">'
+                            f'{canonical_label}:</span> '
+                        )
+                    text = _re.sub(
+                        rf'\*{{0,2}}{pattern}\*{{0,2}}( \([^)]*\))?:',
+                        _header_repl,
+                        text,
+                        flags=_re.IGNORECASE,
                     )
-                text = _re.sub(
-                    r'(Overall|Status|Critical Focus Areas|Critical Focus|Critical|Admin actions|Actions|Good News|Good|Top 3 priorities|Top 3)( \([^)]*\))?:',
-                    _header_repl,
-                    text,
-                )
+
+                # DeepSeek sometimes adds bold ** markers without closing them properly,
+                # which shows up as literal stray asterisks. We do our own highlighting
+                # above, so we don't need the model's bold markers at all - strip them.
+                text = text.replace('**', '')
+
+                # Tighten the gap right under the "## 1. Key management highlights" heading
+                text = _re.sub(r'(## 1\. Key management highlights)\n+', r'\1\n', text)
+
+                # Final cleanup, run last so nothing added above can reintroduce
+                # a double colon: collapse any "::" down to one ":".
+                text = _re.sub(r':{2,}', ':', text)
+
                 return text
             st.markdown(_highlight_numbers(st.session_state["ai_summary_text"]), unsafe_allow_html=True)
 

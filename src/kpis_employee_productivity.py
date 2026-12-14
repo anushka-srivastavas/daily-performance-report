@@ -162,3 +162,23 @@ if __name__ == "__main__":
 
     team_avg = kpi_team_average_on_time_rate(tasks)
     print("KPI 2.5 Team Average On-time Completion Rate (%):", team_avg)
+
+
+def kpi_review_changes_requested_rate(engine, start_date, end_date):
+    """KPI 2.NEW: % of task reviews in the period where the reviewer
+    requested changes (decision = CHANGES_REQUESTED) instead of approving."""
+    with engine.connect() as conn:
+        reviews = pd.read_sql(text(
+            "SELECT decision FROM task_reviews "
+            "WHERE created_at::date BETWEEN :start AND :end"
+        ), conn, params={"start": start_date, "end": end_date})
+
+    total_reviews = len(reviews)
+    changes_requested_count = int((reviews["decision"] == "CHANGES_REQUESTED").sum()) if total_reviews else 0
+    changes_requested_rate_pct = round(changes_requested_count / total_reviews * 100, 2) if total_reviews else 0.0
+
+    return {
+        "total_reviews": total_reviews,
+        "changes_requested_count": changes_requested_count,
+        "changes_requested_rate_pct": changes_requested_rate_pct,
+    }
