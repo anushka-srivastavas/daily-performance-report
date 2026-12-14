@@ -10,6 +10,8 @@ import plotly.express as px
 import streamlit as st
 from dotenv import load_dotenv
 from sqlalchemy import create_engine
+from fpdf import FPDF
+import re as _re_top
 
 from src.kpis_resource_utilisation import (
     get_employee_utilisation, kpi_overall_utilisation_rate,
@@ -375,6 +377,542 @@ def render_dashboard():
             chart_card("Attendance Exceptions Summary", fig)
 
 
+def _clean_pdf_text(raw_text):
+    raw_text = str(raw_text).replace("\u2212", "-")
+    text = raw_text.replace('\u20b9', 'Rs. ')
+    text = text.replace('\u2013', '-').replace('\u2014', '-')
+    text = text.replace('\u2018', "'").replace('\u2019', "'")
+    text = text.replace('\u201c', '"').replace('\u201d', '"')
+    text = text.replace('\u2026', '...')
+    text = text.replace('**', '')
+    text = _re_top.sub(r'\n{3,}', '\n\n', text)
+    text = _re_top.sub(r'^#+\s*Daily Management Intelligence Report\s*\n+', '', text)
+    text = _re_top.sub(r'^\*{0,2}Period:.*\n+', '', text, flags=_re_top.IGNORECASE | _re_top.MULTILINE)
+    return text.strip()
+
+
+
+def _parse_report(raw_text):
+    text = _strip_md_syntax(raw_text or "")
+    result = {
+        "overview": "",
+        "categories": [],
+        "actions": [],
+        "next_day": "",
+    }
+    if not text:
+        return result
+
+    default_cat_order = [
+        "Resource utilisation",
+        "Employee productivity",
+        "Client & engagements",
+        "Operational efficiency",
+    ]
+
+    text = _re_top.sub(
+        r"\s*(?:\n|^)\s*(?:\d+\.\s*)?(Key management highlights|Priority actions|Next working day\s*-\s*what to check|Management overview)\s*(?:\n|:|$)",
+        r"\n\1\n",
+        text,
+        flags=_re_top.IGNORECASE,
+    )
+
+    cat_pattern = (
+        r"(Resource utilisat?ion|Employee productivity|"
+        r"Client & engagements?(?: productivity)?|Client engagement productivity|"
+        r"Operational efficiency)"
+    )
+    text = _re_top.sub(
+        rf"(?<!^)(?<!\n)\s+{cat_pattern}\s*(?::|\|)",
+        r"\n\1: ",
+        text,
+        flags=_re_top.IGNORECASE,
+    )
+
+    text = _re_top.sub(
+        r"(?<!^)(?<!\n)\s+(\d+[.)]\s+[^:\n]{3,80}):\s+",
+        r"\n\1\n",
+        text,
+    )
+
+    cat_aliases = {
+        "resource utilisation": "Resource utilisation",
+        "resource utilization": "Resource utilisation",
+        "employee productivity": "Employee productivity",
+        "client & engagements": "Client & engagements",
+        "client & engagement productivity": "Client & engagements",
+        "client engagement productivity": "Client & engagements",
+        "operational efficiency": "Operational efficiency",
+    }
+
+    lines = text.splitlines()
+    section = None
+    overview_lines = []
+    next_day_lines = []
+    cat_items = []
+    fallback_cat_idx = 0
+    action_blocks = []
+    current_action = None
+
+    def _flush_action():
+        nonlocal current_action
+        if current_action is not None:
+            action_blocks.append(current_action)
+            current_action = None
+
+    def _next_fallback_label():
+        nonlocal fallback_cat_idx
+        if fallback_cat_idx < len(default_cat_order):
+            lbl = default_cat_order[fallback_cat_idx]
+            fallback_cat_idx += 1
+            return lbl
+        fallback_cat_idx += 1
+        return f"Highlight {fallback_cat_idx}"
+
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line:
+            if section == "overview" and overview_lines and overview_lines[-1] != "":
+                overview_lines.append("")
+            elif section == "next_day" and next_day_lines and next_day_lines[-1] != "":
+                next_day_lines.append("")
+            elif section == "categories" and cat_items and cat_items[-1][1] and cat_items[-1][1][-1] != "":
+                cat_items[-1][1].append("")
+            continue
+
+        low = line.lower().rstrip(":")
+
+        if low == "management overview":
+            _flush_action()
+            section = "overview"
+            continue
+        if low in {"key management highlights", "1. key management highlights"}:
+            _flush_action()
+            section = "categories"
+            continue
+        if low in {"priority actions", "2. priority actions"}:
+            _flush_action()
+            section = "actions"
+            continue
+        if low.startswith("next working day") or low.startswith("3. next working day"):
+            _flush_action()
+            section = "next_day"
+            continue
+
+        matched_cat = None
+        for alias, canon in cat_aliases.items():
+            if low == alias:
+                matched_cat = (canon, "")
+                break
+            if low.startswith(alias + ":") or low.startswith(alias + " |") or low.startswith(alias + " -"):
+                rest = line[len(alias):].lstrip(" :|-")
+                matched_cat = (canon, rest)
+                break
+
+        if matched_cat and section != "actions":
+            _flush_action()
+            section = "categories"
+            if matched_cat[0] in default_cat_order:
+                idx_pos = default_cat_order.index(matched_cat[0])
+                if idx_pos >= fallback_cat_idx:
+                    fallback_cat_idx = idx_pos + 1
+            cat_items.append([matched_cat[0], [matched_cat[1]] if matched_cat[1] else []])
+            continue
+
+        if section == "actions":
+            act_match = _re_top.match(r"^(\d+)[.)]\s*(.+)$", line)
+            if act_match:
+                _flush_action()
+                raw_title = act_match.group(2).strip()
+                desc_init = []
+                if ":" in raw_title and len(raw_title.split(":", 1)[0]) <= 85:
+                    t_part, d_part = raw_title.split(":", 1)
+                    raw_title = t_part.strip()
+                    if d_part.strip():
+                        desc_init.append(d_part.strip())
+                current_action = {
+                    "title": raw_title,
+                    "desc_parts": desc_init,
+                    "owner": "",
+                    "timing": "",
+                    "success": "",
+                    "_last_field": "desc",
+                }
+                continue
+
+            if current_action is not None:
+                spans = []
+                for field_key, pat in (
+                    ("owner", r"Owner\s*:"),
+                    ("timing", r"Timing\s*:"),
+                    ("success", r"Success\s*check\s*:"),
+                ):
+                    for m in _re_top.finditer(pat, line, flags=_re_top.IGNORECASE):
+                        spans.append((m.start(), m.end(), field_key))
+
+                if spans:
+                    spans.sort(key=lambda x: x[0])
+                    prefix = line[: spans[0][0]].strip()
+                    if prefix:
+                        if current_action["_last_field"] == "desc":
+                            current_action["desc_parts"].append(prefix)
+                        else:
+                            k = current_action["_last_field"]
+                            current_action[k] = (current_action[k] + " " + prefix).strip()
+
+                    for idx, (s_start, s_end, f_key) in enumerate(spans):
+                        val_end = spans[idx + 1][0] if idx + 1 < len(spans) else len(line)
+                        val = line[s_end:val_end].strip(" ;|")
+                        if val:
+                            current_action[f_key] = (current_action[f_key] + " " + val).strip()
+                        current_action["_last_field"] = f_key
+                else:
+                    last_f = current_action.get("_last_field", "desc")
+                    if last_f in ("owner", "timing", "success") and len(line) <= 90:
+                        current_action[last_f] = (current_action[last_f] + " " + line).strip()
+                    else:
+                        current_action["_last_field"] = "desc"
+                        current_action["desc_parts"].append(line)
+                continue
+
+        if section == "overview":
+            overview_lines.append(line)
+        elif section == "categories":
+            if not cat_items:
+                cat_items.append([_next_fallback_label(), [line]])
+            else:
+                prev_parts = cat_items[-1][1]
+                prev_joined = " ".join(p for p in prev_parts if p).strip()
+                had_blank = bool(prev_parts and prev_parts[-1] == "")
+                starts_new_para = had_blank or (
+                    len(prev_joined) >= 180
+                    and prev_joined.endswith((".", "!", "?"))
+                    and line[0].isupper()
+                )
+                if starts_new_para and len(cat_items) < 4:
+                    while prev_parts and prev_parts[-1] == "":
+                        prev_parts.pop()
+                    cat_items.append([_next_fallback_label(), [line]])
+                else:
+                    while prev_parts and prev_parts[-1] == "":
+                        prev_parts.pop()
+                    prev_parts.append(line)
+        elif section == "next_day":
+            next_day_lines.append(line)
+        else:
+            overview_lines.append(line)
+
+    _flush_action()
+
+    result["overview"] = " ".join(x for x in overview_lines if x).strip()
+    result["next_day"] = " ".join(x for x in next_day_lines if x).strip()
+
+    for canon, parts in cat_items:
+        body = " ".join(x for x in parts if x).strip()
+        if body:
+            result["categories"].append((canon, body))
+
+    for act in action_blocks:
+        desc = " ".join(x for x in act["desc_parts"] if x).strip()
+        result["actions"].append((
+            act["title"],
+            desc,
+            act["owner"] or "Not specified",
+            act["timing"] or "Not specified",
+            act["success"] or "Not specified",
+        ))
+
+    result["overview"] = _strip_markup_artifacts(result["overview"])
+    result["next_day"] = _strip_markup_artifacts(result["next_day"])
+    result["categories"] = [
+        (lbl, _strip_markup_artifacts(body)) for lbl, body in result["categories"]
+    ]
+    result["actions"] = [
+        (
+            _strip_markup_artifacts(title),
+            _strip_markup_artifacts(desc),
+            _strip_markup_artifacts(owner),
+            _strip_markup_artifacts(timing),
+            _strip_markup_artifacts(success),
+        )
+        for title, desc, owner, timing, success in result["actions"]
+    ]
+    return result
+
+
+
+
+
+
+def _strip_md_syntax(s):
+    if not s:
+        return ""
+    s = str(s).replace("\r\n", "\n").replace("\r", "\n")
+    s = _re_top.sub(r"^#{1,6}\s*", "", s, flags=_re_top.MULTILINE)
+    s = _re_top.sub(r"\*\*(.+?)\*\*", r"\1", s)
+    s = _re_top.sub(r"__(.+?)__", r"\1", s)
+    s = _re_top.sub(r"`([^`]+)`", r"\1", s)
+    return s
+
+
+def _strip_markup_artifacts(val):
+    if not val:
+        return ""
+    s = _strip_md_syntax(val)
+
+    cleaned = []
+    for line in s.splitlines():
+        t = line.strip()
+        low = t.lower()
+        if not t:
+            cleaned.append("")
+            continue
+        if low.startswith("reporting date:") or low.startswith("period:"):
+            continue
+        if low in {
+            "management overview",
+            "1. key management highlights",
+            "key management highlights",
+            "2. priority actions",
+            "priority actions",
+            "3. next working day - what to check",
+            "next working day - what to check",
+            "resource utilisation",
+            "resource utilization",
+            "employee productivity",
+            "client & engagements",
+            "client & engagement productivity",
+            "client engagement productivity",
+            "operational efficiency",
+        }:
+            continue
+        cleaned.append(t)
+
+    out = "\n".join(cleaned)
+    out = _re_top.sub(r"\n{3,}", "\n\n", out)
+    return out.strip()
+
+
+
+
+def generate_pdf_bytes(summary_text, start_date, end_date, dimension_choice):
+    data = _parse_report(summary_text)
+    data["overview"] = _strip_markup_artifacts(data.get("overview", ""))
+    data["next_day"] = _strip_markup_artifacts(data.get("next_day", ""))
+    data["categories"] = [
+        (_strip_markup_artifacts(lbl), _strip_markup_artifacts(body))
+        for lbl, body in data.get("categories", [])
+        if _strip_markup_artifacts(body)
+        and "priority actions" not in _strip_markup_artifacts(body).lower()
+    ]
+    data["actions"] = [
+        (
+            _strip_markup_artifacts(title),
+            _strip_markup_artifacts(desc),
+            _strip_markup_artifacts(owner),
+            _strip_markup_artifacts(timing),
+            _strip_markup_artifacts(success),
+        )
+        for title, desc, owner, timing, success in data.get("actions", [])
+    ]
+    data["overview"] = _clean_pdf_text(data.get("overview", ""))
+    data["next_day"] = _clean_pdf_text(data.get("next_day", ""))
+    _fallback_labels = [
+        "Resource utilisation",
+        "Employee productivity",
+        "Client & engagements",
+        "Operational efficiency",
+    ]
+    _raw_cats = [
+        (_clean_pdf_text(lbl).strip(), _clean_pdf_text(body).strip())
+        for lbl, body in data.get("categories", [])
+        if _clean_pdf_text(body).strip()
+        and "key management highlights" not in _clean_pdf_text(body).lower()
+    ]
+    data["categories"] = [
+        (
+            lbl or (_fallback_labels[i] if i < len(_fallback_labels) else f"Highlight {i + 1}"),
+            body,
+        )
+        for i, (lbl, body) in enumerate(_raw_cats)
+    ]
+    data["actions"] = [
+        (
+            _clean_pdf_text(title),
+            _clean_pdf_text(desc),
+            _clean_pdf_text(owner),
+            _clean_pdf_text(timing),
+            _clean_pdf_text(success),
+        )
+        for title, desc, owner, timing, success in data.get("actions", [])
+        if "priority actions" not in (_clean_pdf_text(title) + _clean_pdf_text(desc)).lower()
+    ]
+
+    pdf = FPDF(format='A4')
+    pdf.set_margins(11, 10, 11)
+    pdf.set_auto_page_break(auto=True, margin=9)
+    pdf.add_page()
+
+    page_w = pdf.w - pdf.l_margin - pdf.r_margin  # 188mm on A4 with 11mm margins
+
+    # Top navy banner
+    pdf.set_fill_color(20, 46, 82)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font('Helvetica', 'B', 11.5)
+    pdf.cell(page_w, 7.5, '  SS DIMRI ASSOCIATES | DAILY MANAGEMENT INTELLIGENCE', fill=True, new_x="LMARGIN", new_y="NEXT")
+
+    # Sub-banner metadata strip
+    pdf.set_fill_color(232, 238, 246)
+    pdf.set_text_color(20, 46, 82)
+    pdf.set_font('Helvetica', 'B', 7.2)
+    period_label = f"Period: {start_date} to {end_date}  |  Category: {dimension_choice}"
+    pdf.cell(page_w * 0.72, 5.2, f"  {period_label}", fill=True)
+    pdf.set_font('Helvetica', '', 7.2)
+    pdf.cell(page_w * 0.28, 5.2, f"Reporting date: {end_date}  ", fill=True, align="R", new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(2.5)
+
+    # Management overview
+    overview_body = data['overview'] or 'Data not available.'
+    pdf.set_text_color(30, 41, 59)
+    pdf.set_fill_color(240, 243, 248)
+    _ov_x = pdf.get_x()
+    _ov_y_top = pdf.get_y()
+    _ov_w = page_w
+    pdf.set_font('Helvetica', 'B', 7.8)
+    pdf.multi_cell(_ov_w, 3.9, 'Management overview', border=0, fill=True, new_x="LEFT", new_y="NEXT")
+    pdf.set_font('Helvetica', '', 7.8)
+    pdf.multi_cell(_ov_w, 3.9, overview_body, border=0, fill=True, new_x="LEFT", new_y="NEXT")
+    _ov_y_bot = pdf.get_y()
+    pdf.rect(_ov_x, _ov_y_top, _ov_w, _ov_y_bot - _ov_y_top)
+    pdf.ln(2.5)
+
+    # 1. KEY MANAGEMENT HIGHLIGHTS
+    if data['categories']:
+        pdf.set_font('Helvetica', 'B', 9.5)
+        pdf.set_text_color(20, 46, 82)
+        pdf.cell(0, 5, '1. KEY MANAGEMENT HIGHLIGHTS', new_x="LMARGIN", new_y="NEXT")
+        pdf.set_draw_color(20, 46, 82)
+        pdf.set_line_width(0.35)
+        pdf.line(pdf.l_margin, pdf.get_y(), pdf.l_margin + page_w, pdf.get_y())
+        pdf.ln(1.5)
+
+        label_w = 27.0
+        gap_w = 3.0
+        body_w = page_w - label_w - gap_w
+        pdf.set_draw_color(203, 213, 225)
+        pdf.set_line_width(0.2)
+
+        for label, body in data['categories']:
+            y_start = pdf.get_y()
+
+            pdf.set_xy(pdf.l_margin, y_start)
+            pdf.set_font('Helvetica', 'B', 7.8)
+            pdf.set_text_color(20, 46, 82)
+            pdf.multi_cell(label_w, 3.5, label)
+            y_left = pdf.get_y()
+
+            pdf.line(pdf.l_margin + label_w + 1.0, y_start, pdf.l_margin + label_w + 1.0, max(y_left, y_start + 8))
+
+            pdf.set_xy(pdf.l_margin + label_w + gap_w, y_start)
+            pdf.set_font('Helvetica', '', 7.8)
+            pdf.set_text_color(30, 41, 59)
+            pdf.multi_cell(body_w, 3.55, body)
+            y_right = pdf.get_y()
+
+            row_bottom = max(y_left, y_right) + 1.2
+            pdf.line(pdf.l_margin + label_w + 1.0, y_start, pdf.l_margin + label_w + 1.0, row_bottom - 0.8)
+            pdf.line(pdf.l_margin, row_bottom, pdf.l_margin + page_w, row_bottom)
+            pdf.set_xy(pdf.l_margin, row_bottom + 1.0)
+
+        pdf.ln(2.0)
+
+    # 2. PRIORITY ACTIONS
+    if data['actions']:
+        pdf.set_font('Helvetica', 'B', 9.5)
+        pdf.set_text_color(20, 46, 82)
+        pdf.cell(0, 5, '2. PRIORITY ACTIONS', new_x="LMARGIN", new_y="NEXT")
+        pdf.set_draw_color(20, 46, 82)
+        pdf.set_line_width(0.35)
+        pdf.line(pdf.l_margin, pdf.get_y(), pdf.l_margin + page_w, pdf.get_y())
+        pdf.ln(1.5)
+
+        left_w = page_w * 0.63
+        right_w = page_w * 0.37 - 4.0
+        pdf.set_draw_color(203, 213, 225)
+        pdf.set_line_width(0.2)
+
+        for idx, (title, desc, owner, timing, success) in enumerate(data['actions'], start=1):
+            y_start = pdf.get_y()
+
+            pdf.set_xy(pdf.l_margin, y_start)
+            pdf.set_font('Helvetica', 'B', 7.8)
+            pdf.set_text_color(15, 23, 42)
+            pdf.multi_cell(left_w - 2.0, 3.5, f"{idx}. {title}")
+            pdf.set_x(pdf.l_margin)
+            pdf.set_font('Helvetica', '', 7.6)
+            pdf.set_text_color(51, 65, 85)
+            pdf.multi_cell(left_w - 2.0, 3.45, desc)
+            y_left = pdf.get_y()
+
+            meta_x = pdf.l_margin + left_w + 2.0
+            pdf.set_xy(meta_x, y_start)
+            pdf.set_font('Helvetica', '', 7.4)
+            pdf.set_text_color(30, 41, 59)
+            meta_text = (
+                f"Owner: {owner}\n"
+                f"Timing: {timing}\n"
+                f"Success check: {success}"
+            )
+            pdf.multi_cell(right_w, 3.4, meta_text)
+            y_right = pdf.get_y()
+
+            row_bottom = max(y_left, y_right) + 1.2
+            pdf.line(pdf.l_margin + left_w, y_start, pdf.l_margin + left_w, row_bottom - 0.8)
+            if idx < len(data['actions']):
+                pdf.line(pdf.l_margin, row_bottom, pdf.l_margin + page_w, row_bottom)
+            pdf.set_xy(pdf.l_margin, row_bottom + 1.0)
+
+        pdf.ln(2.0)
+
+    # 3. NEXT WORKING DAY - WHAT TO CHECK
+    if data['next_day']:
+        pdf.set_font('Helvetica', 'B', 9.5)
+        pdf.set_text_color(20, 46, 82)
+        pdf.cell(0, 5, '3. NEXT WORKING DAY - WHAT TO CHECK', new_x="LMARGIN", new_y="NEXT")
+        pdf.set_draw_color(20, 46, 82)
+        pdf.set_line_width(0.35)
+        pdf.line(pdf.l_margin, pdf.get_y(), pdf.l_margin + page_w, pdf.get_y())
+        pdf.ln(1.5)
+
+        pdf.set_font('Helvetica', '', 7.7)
+        pdf.set_text_color(30, 41, 59)
+        pdf.set_fill_color(240, 243, 248)
+        pdf.multi_cell(0, 3.55, data['next_day'], border=1, fill=True)
+        pdf.ln(2.0)
+
+    # Footer guidance & attribution
+    pdf.set_draw_color(203, 213, 225)
+    pdf.set_line_width(0.25)
+    pdf.line(pdf.l_margin, pdf.get_y(), pdf.l_margin + page_w, pdf.get_y())
+    pdf.ln(1.2)
+    pdf.set_font('Helvetica', 'I', 6.8)
+    pdf.set_text_color(100, 116, 139)
+    pdf.multi_cell(
+        0, 3.1,
+        'How to use this report: It surfaces a small number of material findings in plain language, '
+        'includes only the figures needed to understand their significance, and directs the reader to '
+        'the dashboard for full detail.'
+    )
+    pdf.ln(1.0)
+    pdf.set_font('Helvetica', 'B', 6.8)
+    pdf.set_text_color(120, 130, 145)
+    pdf.cell(page_w * 0.65, 3.2, 'SS Dimri Associates | Daily management report')
+    pdf.cell(page_w * 0.35, 3.2, f'Reporting date: {end_date}', align="R", new_x="LMARGIN", new_y="NEXT")
+
+    return bytes(pdf.output())
+
+
+
 def render_ai_report():
     import re as _re
 
@@ -418,13 +956,17 @@ def render_ai_report():
                 st.session_state["ai_summary_generated_at"] = datetime.datetime.now().strftime("%I:%M %p, %d %b %Y")
     with top_row[1]:
         if "ai_summary_text" in st.session_state:
-            st.download_button(
-                "Download Report",
-                data=st.session_state["ai_summary_text"],
-                file_name=f"AI_Report_{start_date}_to_{end_date}.txt",
-                mime="text/plain",
-                width='stretch',
-            )
+            try:
+                pdf_bytes = generate_pdf_bytes(st.session_state["ai_summary_text"], start_date, end_date, dimension_choice)
+                st.download_button(
+                    "Download PDF",
+                    data=pdf_bytes,
+                    file_name=f"AI_Report_{start_date}_to_{end_date}.pdf",
+                    mime="application/pdf",
+                    width='stretch',
+                )
+            except Exception as e:
+                st.caption(f"PDF generation error: {e}")
     with top_row[2]:
         if "ai_summary_generated_at" in st.session_state:
             st.caption(f"Last generated: {st.session_state['ai_summary_generated_at']}")
@@ -559,6 +1101,18 @@ def render_ai_report():
 
                 # Tighten the gap right under the "## 1. Key management highlights" heading
                 text = _re.sub(r'(## 1\. Key management highlights)\n+', r'\1\n', text)
+
+                # Catch-all: any remaining markdown "##" heading we didn't already
+                # style above (e.g. single-category mode sometimes writes its own
+                # "## Employee productivity" or "## Priority actions" header instead
+                # of the usual inline bold label) - strip the ## but keep it looking
+                # like an actual heading (bigger font), not shrunk to body text size.
+                text = _re.sub(
+                    r'^#{1,6}\s*(.+)$',
+                    r'<div style="font-size:1.3em; font-weight:800; color:#0a1f44; margin:10px 0 4px 0;">\1</div>',
+                    text,
+                    flags=_re.MULTILINE,
+                )
 
                 # Final cleanup, run last so nothing added above can reintroduce
                 # a double colon: collapse any "::" down to one ":".
