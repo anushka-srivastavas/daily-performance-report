@@ -627,7 +627,7 @@ def _parse_report(raw_text):
     result["categories"] = [
         (lbl, _strip_markup_artifacts(body)) for lbl, body in result["categories"]
     ]
-    result["actions"] = [
+    cleaned_actions = [
         (
             _strip_markup_artifacts(title),
             _strip_markup_artifacts(desc),
@@ -636,6 +636,18 @@ def _parse_report(raw_text):
             _strip_markup_artifacts(success),
         )
         for title, desc, owner, timing, success in result["actions"]
+    ]
+    # Drop any action that is clearly a broken split from the AI (no real
+    # description and nothing filled in for owner/timing/success) rather
+    # than showing "Not specified" in the report.
+    result["actions"] = [
+        a for a in cleaned_actions
+        if not (
+            not a[1]
+            and a[2] in ("", "Not specified")
+            and a[3] in ("", "Not specified")
+            and a[4] in ("", "Not specified")
+        )
     ]
     return result
 

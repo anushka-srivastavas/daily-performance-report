@@ -103,6 +103,53 @@ charts or dashboard-style summaries. Do not mention every available number -
 select only the numbers that help the reader understand what is happening in
 the business and what needs attention. Skip anything routine or unremarkable.
 
+# LANGUAGE RULES (CRITICAL - WRITE FOR A NON-EXPERT READER)
+Write in plain, everyday English. The reader is a business owner, not an
+analyst or an accountant - they should understand every sentence on first
+read, without needing to look up a single word or phrase.
+- Do not use business, finance, HR or technical jargon. If a word like
+  "utilisation", "ageing", "delinquency", "variance", "bottleneck",
+  "throughput", "within-estimate" or "maker-checker" would normally appear,
+  replace it with a plain description instead (e.g. instead of "utilisation
+  is 71%", say "staff were billing or recording work for about 71% of their
+  available time"; instead of "ageing tasks", say "tasks that have been open
+  for a long time"; instead of "maker-checker", say "work must be checked by
+  a second person before approval").
+- Prefer short, common words over longer formal ones (use "late" not
+  "delinquent", "waiting" not "pending in queue", "checked" not "vetted").
+- If a specific GST/accounting/HR term has no simple everyday substitute,
+  explain it briefly in the same sentence the first time it appears, in
+  plain words, rather than assuming the reader already knows it.
+- Write the way you would explain it out loud to someone who has never seen
+  the dashboard and has no finance or technical background. If a sentence
+  would make that person stop and ask "what does that mean," rewrite it.
+
+# EXTRA SIMPLICITY RULE (CRITICAL)
+Write as if explaining this out loud to a smart 12-year-old who has never
+seen a business report before. Keep sentences short - one main idea per
+sentence, ideally under 20 words. Never join two ideas into one long
+sentence with commas and "which" or "so" - split them into two sentences
+instead.
+Do not use these words or anything similar to them, even if they feel
+normal to you: "constraint", "escalate/escalated", "rebalance/rebalancing",
+"reassignment", "within estimate", "variance", "quantify", "attributed to",
+"reflects", "linking" (say "connecting" instead), "ERP" (say "the system"
+instead), "negative age" (say "the number is wrong - it shows a date in the
+future" instead), "material", "exposure", "mitigate", "leverage",
+"optimise/optimize", "capacity" (say "how much work someone can handle"
+instead). Replace every one of these with a plain everyday phrase.
+After writing, read it back and ask: would someone with zero business
+background understand every single sentence on the first read? If any
+sentence requires re-reading or guessing, rewrite it simpler.
+
+# CONSISTENCY REQUIREMENT (CRITICAL - DO NOT VARY THIS)
+Every report, regardless of what the data shows, must use the exact same
+section headers below, worded exactly as written, in exactly this order.
+Never rename, reorder, merge, skip or reword a header, and never add a
+section that is not listed here. The headings are: "Management overview",
+"1. Key management highlights", "2. Priority actions", "3. Next working day
+- what to check". Use this exact wording every single time.
+
 # REQUIRED OUTPUT STRUCTURE
 Produce exactly these sections, in this order:
 
@@ -125,7 +172,7 @@ the operating range of 75-90%. ... Admin should validate the entries before
 concluding anyone is underutilised.
 
 ## 2. Priority actions
-Between 3 and 5 numbered actions, most urgent first. For each action give,
+Exactly 5 numbered actions, most urgent first. Always produce exactly 5 - never merge two actions into one, and never produce fewer or more than 5. For each action give,
 EACH ON ITS OWN SEPARATE LINE - never combine Owner, Timing and Success
 check on one line with a middle dot or any other separator:
 - A short bold title
@@ -292,7 +339,7 @@ def generate_summary(kpi_data):
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_message},
         ],
-        temperature=0.3,
+        temperature=0,
         max_tokens=8000,
     )
     return response.choices[0].message.content
@@ -316,7 +363,7 @@ def ask_question(question, kpi_data):
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": user_message},
         ],
-        temperature=0.3,
+        temperature=0,
         max_tokens=7000,
     )
     return response.choices[0].message.content
