@@ -406,7 +406,7 @@ def _parse_report(raw_text):
     default_cat_order = [
         "Resource utilisation",
         "Employee productivity",
-        "Client & engagements",
+        "Client & engagement productivity",
         "Operational efficiency",
     ]
 
@@ -439,9 +439,9 @@ def _parse_report(raw_text):
         "resource utilisation": "Resource utilisation",
         "resource utilization": "Resource utilisation",
         "employee productivity": "Employee productivity",
-        "client & engagements": "Client & engagements",
-        "client & engagement productivity": "Client & engagements",
-        "client engagement productivity": "Client & engagements",
+        "client & engagements": "Client & engagement productivity",
+        "client & engagement productivity": "Client & engagement productivity",
+        "client engagement productivity": "Client & engagement productivity",
         "operational efficiency": "Operational efficiency",
     }
 
@@ -521,9 +521,9 @@ def _parse_report(raw_text):
 
         if section == "actions":
             act_match = _re_top.match(r"^(\d+)[.)]\s*(.+)$", line)
-            if act_match:
+            if act_match or current_action is None:
                 _flush_action()
-                raw_title = act_match.group(2).strip()
+                raw_title = act_match.group(2).strip() if act_match else line.strip()
                 desc_init = []
                 if ":" in raw_title and len(raw_title.split(":", 1)[0]) <= 85:
                     t_part, d_part = raw_title.split(":", 1)
@@ -607,8 +607,29 @@ def _parse_report(raw_text):
     result["overview"] = " ".join(x for x in overview_lines if x).strip()
     result["next_day"] = " ".join(x for x in next_day_lines if x).strip()
 
+    _cat_restate_pattern = _re_top.compile(
+        r"^resource utilisation$|^resource utilization$|"
+        r"^employee productivity$|"
+        r"^client\s*(?:&|and)\s*engagements?(?:\s*productivity)?$|"
+        r"^operational efficiency$",
+        flags=_re_top.IGNORECASE,
+    )
+
     for canon, parts in cat_items:
-        body = " ".join(x for x in parts if x).strip()
+        filtered_parts = [
+            p for p in parts
+            if not _cat_restate_pattern.match(p.strip().rstrip(":-").strip())
+        ]
+        # Safety net: the AI sometimes restates the category name in its own
+        # words as the first bullet (e.g. "Resource use" instead of
+        # "Resource utilisation"). A real bullet always has a number in it -
+        # a short, number-free first line is almost always just the label
+        # again, so drop it.
+        if filtered_parts:
+            first = filtered_parts[0].strip()
+            if len(first.split()) <= 4 and not _re_top.search(r"\d", first):
+                filtered_parts = filtered_parts[1:]
+        body = "\n".join(x for x in filtered_parts if x).strip()
         if body:
             result["categories"].append((canon, body))
 
@@ -732,7 +753,7 @@ def generate_pdf_bytes(summary_text, start_date, end_date, dimension_choice):
     _fallback_labels = [
         "Resource utilisation",
         "Employee productivity",
-        "Client & engagements",
+        "Client & engagement productivity",
         "Operational efficiency",
     ]
     _raw_cats = [
@@ -820,7 +841,7 @@ def generate_pdf_bytes(summary_text, start_date, end_date, dimension_choice):
             pdf.set_xy(pdf.l_margin, y_start)
             pdf.set_font('Helvetica', 'B', 7.8)
             pdf.set_text_color(20, 46, 82)
-            pdf.multi_cell(label_w, 3.5, label)
+            pdf.multi_cell(label_w, 3.5, label, align='L')
             y_left = pdf.get_y()
 
             pdf.line(pdf.l_margin + label_w + 1.0, y_start, pdf.l_margin + label_w + 1.0, max(y_left, y_start + 8))
@@ -1056,6 +1077,12 @@ def render_ai_report():
                 # separator above, regardless of which side added the extra one.
                 text = _re.sub(r':{2,}', ':', text)
 
+                # Safety net: the AI sometimes writes bullets as
+                # ". - Next clause" all crammed onto one line instead of each
+                # on its own line. Force a real line break before every such
+                # dash so it becomes an actual separate bullet.
+                text = _re.sub(r'(?<=[a-z%\.\)])\s+-\s+(?=[A-Z0-9])', r'\n\n- ', text)
+
                 # Force the action title onto its own line, separated from its body,
                 # for numbered priority actions like "1. **Title** Body text..."
                 text = _re.sub(r'(^\d+\.\s*\*\*[^*\n]+\*\*)\s*(?!:|-|\n)', r'\1:\n', text, flags=_re.MULTILINE)
@@ -1100,7 +1127,7 @@ def render_ai_report():
                             f'{canonical_label}:</span> '
                         )
                     text = _re.sub(
-                        rf'\*{{0,2}}{pattern}\*{{0,2}}( \([^)]*\))?:',
+                        rf'\*{{0,2}}{pattern}\*{{0,2}}(\s*\([^)]*\))?\s*:?(?=\s*\n|\s*-|\s*\Z)',
                         _header_repl,
                         text,
                         flags=_re.IGNORECASE,

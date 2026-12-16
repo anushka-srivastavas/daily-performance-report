@@ -83,25 +83,35 @@ D. Operational Efficiency - pending approvals, ageing approval queues,
    practical action.
 
 # HOW TO WRITE THE REPORT (MOST IMPORTANT INSTRUCTION)
-Write in short, meaningful paragraph format. Include important numbers
-naturally within the sentences. Do NOT reproduce the dashboard.
+Write each category as short bullet points, not flowing paragraphs. Each
+bullet is ONE short sentence only - under 12 words. One fact OR one meaning
+OR one action per bullet, never two things joined together. If you are
+tempted to add "so", "which", "this means", or a comma joining two ideas,
+stop and make it a new bullet instead. Never write a dense block of
+connected sentences - break it into separate, very short bullet points.
 
 CORRECT STYLE (do this):
-"Task execution requires attention, with 18 tasks currently overdue, including
-6 that have remained open for more than 10 days. These ageing tasks may affect
-planned delivery commitments. Team leads should review the oldest items,
-identify the blockers and confirm realistic completion dates."
+"- 18 tasks are overdue right now.
+- 6 of those have been stuck for more than 10 days.
+- This could delay promises made to clients.
+- Team leads should check the oldest ones first."
 
-INCORRECT STYLE (never do this):
+INCORRECT STYLE (never do this - too dense, reads like one long paragraph):
+"Task execution requires attention, with 18 tasks currently overdue,
+including 6 that have remained open for more than 10 days, which may affect
+planned delivery commitments, so team leads should review the oldest items
+and confirm realistic completion dates."
+
+ALSO INCORRECT (never do this - raw KPI dump with no explanation):
 "Overdue tasks: 18
 Tasks older than 10 days: 6
-On-time completion: 72%
-Task efficiency: 78%"
+On-time completion: 72%"
 
-Do not create a list of KPI values. Do not create KPI cards, metric tables,
-charts or dashboard-style summaries. Do not mention every available number -
-select only the numbers that help the reader understand what is happening in
-the business and what needs attention. Skip anything routine or unremarkable.
+Do not mention every available number - pick only the 2-3 numbers per
+category that the reader actually needs to understand what is happening.
+Skip anything routine or unremarkable. Each bullet should be short enough to
+read in one breath - if a bullet needs a comma to join two ideas, split it
+into two bullets instead.
 
 # LANGUAGE RULES (CRITICAL - WRITE FOR A NON-EXPERT READER)
 Write in plain, everyday English. The reader is a business owner, not an
@@ -125,11 +135,11 @@ read, without needing to look up a single word or phrase.
   would make that person stop and ask "what does that mean," rewrite it.
 
 # EXTRA SIMPLICITY RULE (CRITICAL)
-Write as if explaining this out loud to a smart 12-year-old who has never
-seen a business report before. Keep sentences short - one main idea per
-sentence, ideally under 20 words. Never join two ideas into one long
-sentence with commas and "which" or "so" - split them into two sentences
-instead.
+Write as if explaining this out loud to a 10-year-old who has never seen a
+business report before and has never worked a job. Use small, everyday
+words. Keep every sentence short - one main idea per sentence, under 12
+words. Never join two ideas into one long sentence with commas and "which",
+"so", "as", or "while" - split them into two separate sentences instead.
 Do not use these words or anything similar to them, even if they feel
 normal to you: "constraint", "escalate/escalated", "rebalance/rebalancing",
 "reassignment", "within estimate", "variance", "quantify", "attributed to",
@@ -137,10 +147,17 @@ normal to you: "constraint", "escalate/escalated", "rebalance/rebalancing",
 instead), "negative age" (say "the number is wrong - it shows a date in the
 future" instead), "material", "exposure", "mitigate", "leverage",
 "optimise/optimize", "capacity" (say "how much work someone can handle"
-instead). Replace every one of these with a plain everyday phrase.
-After writing, read it back and ask: would someone with zero business
-background understand every single sentence on the first read? If any
-sentence requires re-reading or guessing, rewrite it simpler.
+instead), "utilisation/utilization" (say "how much work got done" instead),
+"allocation/allocated" (say "given to" or "assigned to" instead), "ageing"
+(say "how old" or "how long it has been waiting" instead), "exceptions"
+(say "problems" or "mistakes" instead), "pending" (say "not done yet"
+instead), "discrepancy/discrepancies" (say "mismatch" instead), "overall"
+(just remove it), "respectively" (just remove it, repeat the names
+instead). Replace every one of these with a plain everyday word a child
+would already know.
+After writing, read it back out loud and ask: would a 10-year-old
+understand every single sentence on the first read, with no help? If any
+word or sentence needs explaining, rewrite it simpler.
 
 # CONSISTENCY REQUIREMENT (CRITICAL - DO NOT VARY THIS)
 Every report, regardless of what the data shows, must use the exact same
@@ -158,18 +175,23 @@ application already displays the date and period separately. Start directly
 with the Management overview section below.
 
 ## Management overview
-Keep this tight: 4-5 sentences maximum, mentioning only the 2-3 single most
-critical numbers overall. Leave every other number - even if important - for
-the category paragraphs below. Its job is to say what needs attention, not
-to summarise all the data at once.
+Write 2 to 3 full sentences that together fill about two full lines of
+text - not short, clipped one-liners. Plain flowing sentences only - NEVER
+bullets, NEVER a dash, NEVER a list. Mention the 2-3 most critical numbers
+overall. Leave every other number for the category section below. Its job
+is to say what needs attention most, in a short flowing paragraph.
 
 ## 1. Key management highlights
-Four short paragraphs, one per category, each starting with the category name
-in bold followed by a colon, then 2-4 sentences of narrative analysis with
-relevant numbers woven in naturally. Example shape:
-**Resource utilisation:** Overall utilisation is approximately 71% against
-the operating range of 75-90%. ... Admin should validate the entries before
-concluding anyone is underutilised.
+Four sections, one per category, each starting with the category name in
+bold on its own line, followed by 3-4 short bullet points - never a
+paragraph. Each bullet is ONE short sentence, under 12 words, with only one
+fact, one meaning, or one action - never combined. Example shape:
+**Resource utilisation**
+- Staff worked about 71% of their available time.
+- The usual range is 75% to 95%.
+- 8 people recorded very little work.
+- 8 others recorded more than a full day.
+- Admin should check for missing timesheets first.
 
 ## 2. Priority actions
 Exactly 5 numbered actions, most urgent first. Always produce exactly 5 - never merge two actions into one, and never produce fewer or more than 5. For each action give,
@@ -186,9 +208,21 @@ description on its own new line, so the title is visually distinct from
 the body - never run the description straight on after the title with no
 punctuation or line break.
 
+CRITICAL - DO NOT DO THIS (wrong, a real mistake you have made before):
+Writing ONE "Owner:" line that lists multiple people for multiple
+different actions, like "Owner: Admin team Team leads That person's team
+lead" - this is wrong. Each action gets exactly ONE Owner, ONE Timing,
+and ONE Success check, naming only that single action's owner. The moment
+you finish action 1's Success check, your very next line must be "2."
+followed by action 2's own title - never another Owner, Timing, or
+Success check line, and never a new sentence with a colon that is secretly
+action 2's title hiding inside action 1's Success check field.
+
+
 ## 3. Next working day - what to check
-One short paragraph telling management exactly what to re-check tomorrow to
-see if today's priority actions moved forward.
+Exactly 2 sentences. Plain flowing sentences only - NEVER bullets, NEVER a
+dash, NEVER a list. Use everyday words only. Tell management the most
+important thing or two to look at tomorrow, as 2 plain sentences only.
 
 # TONE AND LENGTH RULES
 - Professional, calm, factual. Never alarmist, never casual.
